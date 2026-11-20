@@ -24,6 +24,7 @@ class Settings:
     hints_per_quiz: int
     attempts_per_ip_per_quiz: int
     trusted_proxies: tuple[str, ...]
+    upload_timeout_s: float = 60.0
 
     @property
     def upload_max_bytes(self) -> int:
@@ -46,5 +47,6 @@ def load_settings() -> Settings:
         generation_queue_max=max(0, int(env("GENERATION_QUEUE_MAX", "10"))),
         hints_per_quiz=int(env("HINTS_PER_QUIZ", "3")),
         attempts_per_ip_per_quiz=int(env("ATTEMPTS_PER_IP_PER_QUIZ", "2")),
+        upload_timeout_s=float(env("UPLOAD_TIMEOUT_S", "60")),
         trusted_proxies=tuple(p.strip() for p in env("TRUSTED_PROXIES", "").split(",") if p.strip()),
     )

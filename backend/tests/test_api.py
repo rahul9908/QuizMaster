@@ -114,7 +114,7 @@ def test_upload_rate_limit(make_client):
 def test_generation_queue_full(make_client, fake_ai):
     gate = threading.Event()
     real = fake_ai.generate_quiz
-    fake_ai.generate_quiz = lambda *a: (gate.wait(5), real(*a))[1]
+    fake_ai.generate_quiz = lambda *a, **k: (gate.wait(5), real(*a, **k))[1]
     c = make_client(MAX_CONCURRENT_GENERATIONS=1, GENERATION_QUEUE_MAX=1, UPLOAD_RATE_LIMIT="100/hour")
     ids = [upload_txt(c).json()["id"] for _ in range(2)]
     r = upload_txt(c)
@@ -125,13 +125,13 @@ def test_generation_queue_full(make_client, fake_ai):
 
 
 def test_generation_failures_are_clean(client, fake_ai):
-    def boom(*a):
+    def boom(*a, **k):
         raise QuizGenerationError("scanned", "This PDF has no text layer.")
     fake_ai.generate_quiz = boom
     q = wait_quiz(client, upload_txt(client).json()["id"])
     assert (q["status"], q["failure_code"]) == ("failed", "scanned")
 
-    def leak(*a):
+    def leak(*a, **k):
         raise RuntimeError("provider said: sk-or-v1-SECRETKEY 500 upstream")
     fake_ai.generate_quiz = leak
     q = wait_quiz(client, upload_txt(client).json()["id"])
@@ -152,7 +152,7 @@ def test_interrupted_quiz_recovery(tmp_path, make_client):
 
 
 def test_quiz_not_ready(client, fake_ai):
-    fake_ai.generate_quiz = lambda *a: time.sleep(2)
+    fake_ai.generate_quiz = lambda *a, **k: time.sleep(2)
     qid = upload_txt(client).json()["id"]
     r = start(client, qid, "player1")
     assert r.status_code == 409 and r.json()["error"]["details"]["status"] == "processing"
@@ -242,7 +242,7 @@ def test_hint_cap_enforced_by_db(client):
 
 def test_replay_cannot_inflate_score(client):
     qid = ready_quiz(client)
-    s = start(client, qid, "alice").json()
+    s = start(client, qid, "alice", ip="10.0.0.5").json()
     url = f"/api/attempts/{s['attempt_id']}"
     q0, q1 = s["questions"][0], s["questions"][1]
     assert client.post(url + "/answers", headers=tok(s), json={"question_id": q0["id"], "selected_index": 0}).json()["correct"]
@@ -313,7 +313,7 @@ def test_leaderboard_ordering(make_client):
     q1, q2 = ready_quiz(c), ready_quiz(c)
 
     def play(quiz, user, n_correct):
-        s = start(c, quiz, user).json()
+        s = start(c, quiz, user, ip="10.0.0.5").json()  # not the uploader's IP
         for q in s["questions"][:n_correct]:
             c.post(f"/api/attempts/{s['attempt_id']}/answers", headers=tok(s),
                    json={"question_id": q["id"], "selected_index": (q["number"] - 1) % 4})
@@ -346,3 +346,79 @@ def test_costs(client):
     assert client.get(f"/api/quizzes/{qid}/cost").json()["quiz_id"] == qid
     assert client.get("/api/quizzes/q_nope/cost").json()["error"]["code"] == "QUIZ_NOT_FOUND"
     assert client.get("/api/costs").status_code == 200
+
+
+def test_stalled_upload_times_out_without_holding_a_slot(make_client):
+    import asyncio
+    c = make_client(UPLOAD_TIMEOUT_S="0.5", MAX_CONCURRENT_GENERATIONS=1, GENERATION_QUEUE_MAX=0,
+                    UPLOAD_RATE_LIMIT="100/hour")
+    sent = []
+
+    async def stalled():
+        boundary = "b0undary"
+        nl = chr(13) + chr(10)
+        head = (f"--{boundary}{nl}Content-Disposition: form-data; name='file'; filename='a.txt'{nl}"
+                f"Content-Type: text/plain{nl}{nl}hello").encode()
+        msgs = [{"type": "http.request", "body": head, "more_body": True}]
+
+        async def receive():
+            if msgs:
+                return msgs.pop()
+            await asyncio.sleep(3600)  # client never sends the rest
+
+        async def send(m):
+            sent.append(m)
+
+        scope = {"type": "http", "method": "POST", "path": "/api/quizzes", "raw_path": b"/api/quizzes",
+                 "query_string": b"", "root_path": "", "scheme": "http", "http_version": "1.1",
+                 "server": ("test", 80), "client": ("10.1.1.1", 1234),
+                 "headers": [(b"content-type", f"multipart/form-data; boundary={boundary}".encode())]}
+        await c.app(scope, receive, send)
+
+    t = threading.Thread(target=asyncio.run, args=(stalled(),))
+    t.start()
+    time.sleep(0.1)
+    assert upload_txt(c).status_code == 202  # the only slot is free while the body stalls
+    t.join(5)
+    start_msg = next(m for m in sent if m["type"] == "http.response.start")
+    body = json.loads(b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body"))
+    assert start_msg["status"] == 408 and body["error"]["code"] == "REQUEST_TIMEOUT"
+
+
+def test_queue_full_after_receive_leaves_no_row_or_file(make_client, fake_ai, tmp_path):
+    gate = threading.Event()
+    real = fake_ai.generate_quiz
+    fake_ai.generate_quiz = lambda *a, **k: (gate.wait(5), real(*a, **k))[1]
+    c = make_client(MAX_CONCURRENT_GENERATIONS=1, GENERATION_QUEUE_MAX=0, UPLOAD_RATE_LIMIT="100/hour")
+    first = upload_txt(c).json()["id"]
+    assert upload_txt(c).status_code == 429
+    gate.set()
+    assert [q["id"] for q in c.get("/api/quizzes").json()["quizzes"]] == [first]
+    assert len(list((tmp_path / "uploads").iterdir())) == 1
+
+
+def test_uploader_ip_attempts_excluded_from_leaderboard(make_client):
+    c = make_client(ATTEMPTS_PER_IP_PER_QUIZ=100)
+    r = upload_txt(c, ip="10.7.7.7")
+    qid = wait_quiz(c, r.json()["id"])["id"]
+    for user, ip in (("owner", "10.7.7.7"), ("guest", "10.8.8.8")):
+        s = start(c, qid, user, ip=ip).json()
+        q = s["questions"][0]
+        c.post(f"/api/attempts/{s['attempt_id']}/answers", headers=tok(s),
+               json={"question_id": q["id"], "selected_index": 0})
+    assert [e["username"] for e in c.get("/api/leaderboard").json()["entries"]] == ["guest"]
+    p = c.get("/api/players/owner").json()
+    assert p["total_correct"] == 0 and p["attempts"][0]["counts_for_leaderboard"] is False
+    assert p["attempts"][0]["correct"] == 1 and p["attempts"][0]["attempt_id"].startswith("a_")
+    assert c.get("/api/players/guest").json()["attempts"][0]["counts_for_leaderboard"] is True
+
+
+def test_uploader_ip_migration(tmp_path):
+    path = str(tmp_path / "old.db")
+    conn = sqlite3.connect(path)
+    conn.executescript(db.SCHEMA.replace("TEXT NOT NULL," + chr(10) + "    uploader_ip     TEXT", "TEXT NOT NULL"))
+    conn.close()
+    db.init_db(path)
+    db.init_db(path)  # idempotent
+    cols = {r[1] for r in sqlite3.connect(path).execute("PRAGMA table_info(quizzes)")}
+    assert "uploader_ip" in cols

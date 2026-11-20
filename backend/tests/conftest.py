@@ -53,7 +53,7 @@ PERSONAS = [
 N_QUESTIONS = 5
 
 
-def fake_quiz(quiz_id, path, source_type):
+def fake_quiz(quiz_id, path, source_type, filename=None):
     qs = [Question(
         text=f"Question {i}?", options=[f"opt{i}{j}" for j in range(4)], correct_index=i % 4,
         source_quote=f"SECRET_QUOTE_{i}", source_location={"type": "lines", "start": i, "end": i + 1},

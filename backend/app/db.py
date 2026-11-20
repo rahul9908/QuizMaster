@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS quizzes (
     failure_code    TEXT,
     failure_reason  TEXT,
     ai_mode         TEXT NOT NULL,
-    created_at      TEXT NOT NULL
+    created_at      TEXT NOT NULL,
+    uploader_ip     TEXT
 );
 CREATE TABLE IF NOT EXISTS questions (
     id              TEXT PRIMARY KEY,
@@ -117,6 +118,9 @@ def init_db(path: str) -> None:
     try:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(quizzes)")}
+        if "uploader_ip" not in cols:  # migrate pre-uploader_ip databases
+            conn.execute("ALTER TABLE quizzes ADD COLUMN uploader_ip TEXT")
         conn.execute(
             "UPDATE quizzes SET status = 'failed', failure_code = 'interrupted', "
             "failure_reason = 'interrupted, please re-upload' WHERE status = 'processing'"

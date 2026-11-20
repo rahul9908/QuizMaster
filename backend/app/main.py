@@ -1,4 +1,5 @@
 """The Quizmaster API. Contract: docs/api.md. Run: uvicorn --factory app.main:create_app"""
+import asyncio
 import hashlib
 import hmac
 import json
@@ -252,6 +253,8 @@ class PlayerOut(BaseModel):
 
 
 class PlayerAttempt(BaseModel):
+    attempt_id: str
+    counts_for_leaderboard: bool
     quiz_id: str
     quiz_title: str
     correct: int
@@ -427,6 +430,10 @@ def create_player(body: PlayerIn, request: Request, conn=Depends(get_db)):
     return dict(row)
 
 
+# Attempts from the quiz uploader's own IP (who has seen the source) don't count.
+COUNTS = "(q.uploader_ip IS NULL OR q.uploader_ip <> a.client_ip)"
+
+
 @api.get("/players/{username}", response_model=PlayerDetail)
 def get_player(username: str, conn=Depends(get_db)):
     name = normalize_username(username)
@@ -434,14 +441,17 @@ def get_player(username: str, conn=Depends(get_db)):
     if not player:
         raise ApiError(404, "PLAYER_NOT_FOUND", "No player with that username.")
     rows = conn.execute(
-        "SELECT a.quiz_id, q.title AS quiz_title, a.started_at, a.finished_at, "
+        "SELECT a.id AS attempt_id, a.quiz_id, q.title AS quiz_title, a.started_at, a.finished_at, "
         "(SELECT COUNT(*) FROM answers WHERE attempt_id=a.id AND correct=1) AS correct, "
         "(SELECT COUNT(*) FROM questions WHERE quiz_id=a.quiz_id) AS total, "
-        "(SELECT COUNT(*) FROM hint_uses WHERE attempt_id=a.id) AS hints_used "
+        "(SELECT COUNT(*) FROM hint_uses WHERE attempt_id=a.id) AS hints_used, "
+        f"{COUNTS} AS counts_for_leaderboard "
         "FROM attempts a JOIN quizzes q ON q.id=a.quiz_id WHERE a.player_id=? "
         "ORDER BY a.started_at DESC", (player["id"],)).fetchall()
-    attempts = [{**dict(r), "finished": r["finished_at"] is not None} for r in rows]
-    return {"username": name, "total_correct": sum(a["correct"] for a in attempts),
+    attempts = [{**dict(r), "finished": r["finished_at"] is not None,
+                 "counts_for_leaderboard": bool(r["counts_for_leaderboard"])} for r in rows]
+    return {"username": name,
+            "total_correct": sum(a["correct"] for a in attempts if a["counts_for_leaderboard"]),
             "quizzes_played": len(attempts), "attempts": attempts}
 
 
@@ -456,20 +466,41 @@ async def upload_quiz(request: Request):
     length = request.headers.get("content-length", "")
     if length.isdigit() and int(length) > s.upload_max_bytes + MULTIPART_SLACK:
         raise too_large(s.upload_max_mb)
+    ip = client_ip(request)
+    try:  # a stalled body must not hold a worker or a queue slot
+        async with asyncio.timeout(s.upload_timeout_s):
+            upload_name, path, ext = await _receive_upload(request, s)
+    except TimeoutError:
+        raise ApiError(408, "REQUEST_TIMEOUT", "The upload took too long. Try again.")
+    # Queue slot reserved only once the file is fully received and validated.
     gen: worker.Generator = request.app.state.gen
     if not gen.try_reserve():
+        with suppress(FileNotFoundError):
+            os.remove(path)
         raise ApiError(429, "GENERATION_QUEUE_FULL", "Too many quizzes are being made. Try again shortly.",
                        retry_after=30)
+    quiz_id = os.path.basename(path).rsplit(".", 1)[0]
+    name = display_name(upload_name, ext)
     try:
-        quiz_id, path, ext = await _receive_upload(request, s, ai)
+        conn = db.connect(s.db_path)
+        try:
+            conn.execute(
+                "INSERT INTO quizzes (id, title, source_filename, source_type, stored_path, status, "
+                "ai_mode, created_at, uploader_ip) VALUES (?,?,?,?,?, 'processing', ?, ?, ?)",
+                (quiz_id, name, name, ext, path, ai.ai_mode(), db.now(), ip))
+        finally:
+            conn.close()
+        gen.submit(quiz_id, path, ext)
     except BaseException:
         gen.release()
+        with suppress(FileNotFoundError):
+            os.remove(path)
         raise
-    gen.submit(quiz_id, path, ext)
     return {"id": quiz_id, "status": "processing"}
 
 
-async def _receive_upload(request: Request, s: Settings, ai):
+async def _receive_upload(request: Request, s: Settings):
+    """Receive + validate the file; returns (client filename, stored path, ext). No DB row yet."""
     form = await request.form(max_files=1, max_fields=1)
     upload = form.get("file")
     if not isinstance(upload, UploadFile) or not upload.filename:
@@ -479,8 +510,7 @@ async def _receive_upload(request: Request, s: Settings, ai):
     if ext not in s.allowed_extensions:
         raise ApiError(415, "FILE_REJECTED", "Only PDF and .txt files are supported.",
                        {"reason": "bad_extension"})
-    quiz_id = new_id("q")
-    path = os.path.join(s.upload_dir, f"{quiz_id}.{ext}")  # server-generated name only
+    path = os.path.join(s.upload_dir, f"{new_id('q')}.{ext}")  # server-generated name only
     size = 0
     try:
         with open(path, "wb") as out:
@@ -498,16 +528,7 @@ async def _receive_upload(request: Request, s: Settings, ai):
         with suppress(FileNotFoundError):
             os.remove(path)
         raise
-    name = display_name(upload.filename, ext)
-    conn = db.connect(s.db_path)
-    try:
-        conn.execute(
-            "INSERT INTO quizzes (id, title, source_filename, source_type, stored_path, status, "
-            "ai_mode, created_at) VALUES (?,?,?,?,?, 'processing', ?, ?)",
-            (quiz_id, name, name, ext, path, ai.ai_mode(), db.now()))
-    finally:
-        conn.close()
-    return quiz_id, path, ext
+    return upload.filename, path, ext
 
 
 @api.get("/quizzes", response_model=QuizList)
@@ -679,9 +700,9 @@ def finish(attempt_id: str, token: Optional[str] = Token, conn=Depends(get_db)):
 def leaderboard(limit: int = Query(50, ge=1, le=100), conn=Depends(get_db)):
     rows = conn.execute(
         "WITH t AS (SELECT p.username, COUNT(a.id) AS quizzes_played, "
-        "  (SELECT COUNT(*) FROM answers an JOIN attempts a2 ON a2.id=an.attempt_id "
-        "   WHERE a2.player_id=p.id AND an.correct=1) AS total_correct "
-        "  FROM players p JOIN attempts a ON a.player_id=p.id GROUP BY p.id) "
+        "  SUM((SELECT COUNT(*) FROM answers an WHERE an.attempt_id=a.id AND an.correct=1)) AS total_correct "
+        "  FROM players p JOIN attempts a ON a.player_id=p.id JOIN quizzes q ON q.id=a.quiz_id "
+        f"  WHERE {COUNTS} GROUP BY p.id) "
         "SELECT RANK() OVER (ORDER BY total_correct DESC, quizzes_played ASC) AS rank, * FROM t "
         "ORDER BY total_correct DESC, quizzes_played ASC, username ASC LIMIT ?", (limit,)).fetchall()
     return {"entries": [dict(r) for r in rows]}

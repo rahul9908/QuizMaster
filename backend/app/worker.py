@@ -63,7 +63,8 @@ class Generator:
             try:
                 if ai is None:
                     raise RuntimeError("app.ai unavailable")
-                quiz = ai.generate_quiz(quiz_id, path, source_type)
+                row = conn.execute("SELECT source_filename FROM quizzes WHERE id=?", (quiz_id,)).fetchone()
+                quiz = ai.generate_quiz(quiz_id, path, source_type, filename=row[0] if row else None)
                 _store(conn, quiz_id, quiz)
                 return
             except Exception as e:

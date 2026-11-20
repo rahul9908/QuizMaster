@@ -30,6 +30,7 @@ Every non-2xx response, including validation errors and unhandled exceptions, ha
 | 404 | `ATTEMPT_NOT_FOUND` | Unknown attempt id **or** missing/wrong `X-Attempt-Token` (same response on purpose: no existence oracle) |
 | 404 | `QUESTION_NOT_FOUND` | Question id not in this attempt's quiz |
 | 405 | `METHOD_NOT_ALLOWED` | Wrong HTTP method for a known route |
+| 408 | `REQUEST_TIMEOUT` | Upload body not fully received within `UPLOAD_TIMEOUT_S` |
 | 409 | `QUIZ_NOT_READY` | Quiz is `processing` or `failed`. `details.status` |
 | 409 | `ATTEMPT_EXISTS` | Player already has an attempt for this quiz (only one is allowed) |
 | 409 | `ATTEMPT_FINISHED` | Answer or hint after the attempt was finished |
@@ -70,6 +71,7 @@ Content problems are found during background processing, so they arrive as a `fa
 | `UPLOAD_MAX_MB` | `10` | Max upload size (checked while streaming; 413 beyond) |
 | `MAX_PDF_PAGES` | `300` | Max PDF pages |
 | `ALLOWED_EXTENSIONS` | `pdf,txt` | Also checked against content (`%PDF-` magic; TXT must decode as UTF-8 or fallback encoding) |
+| `UPLOAD_TIMEOUT_S` | `60` | Seconds allowed to receive the whole upload body; slower → 408 `REQUEST_TIMEOUT`. A queue slot is reserved only after the file is fully received and validated |
 | `UPLOAD_RATE_LIMIT` | `5/hour` | Uploads per client IP |
 | `PLAYER_CREATE_RATE_LIMIT` | `30/hour` | Player creations per client IP |
 | `MAX_CONCURRENT_GENERATIONS` | `2` | Quizzes generating at once |
@@ -139,10 +141,11 @@ Errors: 422 `INVALID_USERNAME`, 422 `VALIDATION_ERROR`, 429 `RATE_LIMITED`.
   "total_correct": 14,
   "quizzes_played": 2,
   "attempts": [
-    { "quiz_id": "q_8f3a", "quiz_title": "biology.pdf", "correct": 7, "total": 8, "hints_used": 2, "finished": true, "started_at": "..." }
+    { "attempt_id": "a_1b2c", "quiz_id": "q_8f3a", "quiz_title": "biology.pdf", "correct": 7, "total": 8, "hints_used": 2, "finished": true, "started_at": "...", "counts_for_leaderboard": true }
   ]
 }
 ```
+`counts_for_leaderboard` is `false` when the attempt was played from the same client IP that uploaded the quiz; such attempts are still listed and playable, but are excluded from `total_correct` and the leaderboard.
 Errors: 404 `PLAYER_NOT_FOUND`, 422 `INVALID_USERNAME`.
 
 ### POST /api/quizzes
@@ -150,7 +153,7 @@ Upload a document. `multipart/form-data`, one field `file`. Returns immediately;
 ```json
 202 { "id": "q_8f3a", "status": "processing" }
 ```
-Errors: 400/415 `FILE_REJECTED`, 413 `FILE_TOO_LARGE`, 422 `VALIDATION_ERROR` (no `file` field), 429 `RATE_LIMITED`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED` (live mode, guard already refusing), 503 `AI_UNAVAILABLE`.
+Errors: 400/415 `FILE_REJECTED`, 408 `REQUEST_TIMEOUT`, 413 `FILE_TOO_LARGE`, 422 `VALIDATION_ERROR` (no `file` field), 429 `RATE_LIMITED`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED` (live mode, guard already refusing), 503 `AI_UNAVAILABLE`.
 
 The quiz `title` starts as the sanitized filename and becomes the generated title once `ready`.
 
@@ -294,7 +297,7 @@ Query: `limit` (1–100, default 50).
   { "rank": 1, "username": "rahul_01", "total_correct": 14, "quizzes_played": 2 }
 ] }
 ```
-`total_correct` = correct answers across each player's single attempt per quiz (counted as answered, finished or not). `quizzes_played` = attempts started. Order: `total_correct` desc, `quizzes_played` asc, `username` asc. Equal (`total_correct`, `quizzes_played`) share a rank.
+`total_correct` = correct answers across each player's single attempt per quiz (counted as answered, finished or not), excluding attempts made from the quiz uploader's IP. Players with only excluded attempts are not listed. `quizzes_played` = counted attempts started (the player page counts all attempts). Order: `total_correct` desc, `quizzes_played` asc, `username` asc. Equal (`total_correct`, `quizzes_played`) share a rank.
 
 ### GET /api/quizzes/{quiz_id}/cost
 What one quiz cost, from the provider-reported ledger.
