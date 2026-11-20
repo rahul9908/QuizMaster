@@ -1,0 +1,50 @@
+"""Settings from environment variables. Read once per app instance (create_app)."""
+import os
+from dataclasses import dataclass
+
+_UNITS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400}
+
+
+def parse_rate(value: str) -> tuple[int, int]:
+    """'5/hour' -> (5, 3600)."""
+    count, unit = value.strip().lower().split("/")
+    return int(count), _UNITS[unit.rstrip("s")]
+
+
+@dataclass(frozen=True)
+class Settings:
+    db_path: str
+    upload_dir: str
+    upload_max_mb: float
+    allowed_extensions: frozenset[str]
+    upload_rate: tuple[int, int]
+    player_create_rate: tuple[int, int]
+    max_concurrent_generations: int
+    generation_queue_max: int
+    hints_per_quiz: int
+    attempts_per_ip_per_quiz: int
+    trusted_proxies: tuple[str, ...]
+
+    @property
+    def upload_max_bytes(self) -> int:
+        return int(self.upload_max_mb * 1024 * 1024)
+
+
+def load_settings() -> Settings:
+    env = os.environ.get
+    return Settings(
+        db_path=env("DB_PATH", "/data/quizmaster.db"),
+        upload_dir=env("UPLOAD_DIR", "/data/uploads"),
+        upload_max_mb=float(env("UPLOAD_MAX_MB", "10")),
+        # Only pdf/txt have sniffers; anything else in the env var is ignored.
+        allowed_extensions=frozenset(
+            e.strip().lower().lstrip(".") for e in env("ALLOWED_EXTENSIONS", "pdf,txt").split(",")
+        ) & {"pdf", "txt"},
+        upload_rate=parse_rate(env("UPLOAD_RATE_LIMIT", "5/hour")),
+        player_create_rate=parse_rate(env("PLAYER_CREATE_RATE_LIMIT", "30/hour")),
+        max_concurrent_generations=max(1, int(env("MAX_CONCURRENT_GENERATIONS", "2"))),
+        generation_queue_max=max(0, int(env("GENERATION_QUEUE_MAX", "10"))),
+        hints_per_quiz=int(env("HINTS_PER_QUIZ", "3")),
+        attempts_per_ip_per_quiz=int(env("ATTEMPTS_PER_IP_PER_QUIZ", "2")),
+        trusted_proxies=tuple(p.strip() for p in env("TRUSTED_PROXIES", "").split(",") if p.strip()),
+    )

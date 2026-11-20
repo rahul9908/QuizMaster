@@ -1,0 +1,121 @@
+"""Background quiz generation: bounded concurrency + bounded queue.
+
+`ai` is the app.ai module (owned by ai-agent), or None if it can't be imported.
+Everything reads `worker.ai` at call time so tests can swap in a fake.
+"""
+import json
+import logging
+import secrets
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+from app import db
+
+log = logging.getLogger("quizmaster.worker")
+
+try:
+    from app import ai  # noqa: F401
+except Exception:  # missing or broken module: app still starts, health says stub
+    log.exception("app.ai failed to import; generation disabled")
+    ai = None
+
+FAILURE_CODES = {
+    "scanned", "encrypted", "corrupt", "empty", "too_many_pages",
+    "too_few_questions", "ai_unavailable", "budget_exhausted", "interrupted", "internal_error",
+}
+
+
+class Generator:
+    def __init__(self, db_path: str, max_concurrent: int, queue_max: int):
+        self.db_path = db_path
+        self.capacity = max_concurrent + queue_max
+        self.pool = ThreadPoolExecutor(max_workers=max_concurrent, thread_name_prefix="gen")
+        self.pending = 0  # running + queued
+        self.lock = threading.Lock()
+
+    def try_reserve(self) -> bool:
+        with self.lock:
+            if self.pending >= self.capacity:
+                return False
+            self.pending += 1
+            return True
+
+    def release(self) -> None:
+        with self.lock:
+            self.pending -= 1
+
+    def submit(self, quiz_id: str, path: str, source_type: str):
+        """Caller must hold a reservation from try_reserve()."""
+        return self.pool.submit(self._run, quiz_id, path, source_type)
+
+    def shutdown(self) -> None:
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+    def _run(self, quiz_id: str, path: str, source_type: str) -> None:
+        try:
+            self._generate(quiz_id, path, source_type)
+        finally:
+            self.release()
+
+    def _generate(self, quiz_id: str, path: str, source_type: str) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            try:
+                if ai is None:
+                    raise RuntimeError("app.ai unavailable")
+                quiz = ai.generate_quiz(quiz_id, path, source_type)
+                _store(conn, quiz_id, quiz)
+                return
+            except Exception as e:
+                code, reason = _failure(e)
+                log.warning("quiz %s failed: %s (%s)", quiz_id, code, type(e).__name__)
+            conn.execute(
+                "UPDATE quizzes SET status='failed', failure_code=?, failure_reason=? WHERE id=?",
+                (code, reason, quiz_id),
+            )
+        finally:
+            conn.close()
+
+
+def _failure(e: Exception) -> tuple[str, str]:
+    # Never pass raw exception text through: provider errors could leak details.
+    if ai is not None and isinstance(e, ai.BudgetExhausted):
+        return "budget_exhausted", "The AI budget is used up, so no new quizzes can be made."
+    if ai is not None and isinstance(e, ai.QuizGenerationError):
+        code = getattr(e, "failure_code", None)
+        if code in FAILURE_CODES:
+            return code, str(getattr(e, "reason", "") or "Quiz generation failed.")[:300]
+    if ai is None:
+        return "ai_unavailable", "Quiz generation failed. Please try again later."
+    # Unexpected bug in generation: report it honestly, details stay in the server log.
+    return "internal_error", "Something went wrong while making this quiz. Please re-upload."
+
+
+def _store(conn, quiz_id: str, quiz) -> None:
+    """Write the generated quiz and flip it to ready in one transaction."""
+    with db.tx(conn):
+        for number, q in enumerate(quiz.questions, start=1):
+            if len(q.options) != 4 or len(q.hints) != 3:
+                raise ValueError("malformed question from generator")
+            qid = "qn_" + secrets.token_hex(8)
+            conn.execute(
+                "INSERT INTO questions (id, quiz_id, number, text, options, correct_index, "
+                "source_quote, source_location) VALUES (?,?,?,?,?,?,?,?)",
+                (qid, quiz_id, number, q.text, json.dumps(q.options), int(q.correct_index),
+                 q.source_quote, json.dumps(q.source_location)),
+            )
+            conn.executemany(
+                "INSERT INTO hints (question_id, level, text) VALUES (?,?,?)",
+                [(qid, level, h) for level, h in enumerate(q.hints, start=1)],
+            )
+        for persona_id, p in quiz.persona_lines.items():
+            conn.execute(
+                "INSERT INTO persona_lines VALUES (?,?,?,?,?,?)",
+                (quiz_id, persona_id, p.intro, json.dumps(p.correct_reactions),
+                 json.dumps(p.incorrect_reactions), json.dumps(p.verdicts)),
+            )
+        title = (quiz.title or "").strip()[:120]
+        conn.execute(
+            "UPDATE quizzes SET status='ready', title=COALESCE(NULLIF(?, ''), title) WHERE id=?",
+            (title, quiz_id),
+        )

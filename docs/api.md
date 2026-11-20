@@ -23,11 +23,13 @@ Every non-2xx response, including validation errors and unhandled exceptions, ha
 | HTTP | code | When |
 |---|---|---|
 | 400 | `FILE_REJECTED` | Upload refused on receipt. `details.reason`: `bad_content` (bytes don't match extension), `empty` |
+| 400 | `BAD_REQUEST` | Malformed request the framework can't parse (e.g. broken multipart body) |
 | 404 | `NOT_FOUND` | Unknown route |
 | 404 | `PLAYER_NOT_FOUND` | Username has no player |
 | 404 | `QUIZ_NOT_FOUND` | Unknown quiz id |
 | 404 | `ATTEMPT_NOT_FOUND` | Unknown attempt id **or** missing/wrong `X-Attempt-Token` (same response on purpose: no existence oracle) |
 | 404 | `QUESTION_NOT_FOUND` | Question id not in this attempt's quiz |
+| 405 | `METHOD_NOT_ALLOWED` | Wrong HTTP method for a known route |
 | 409 | `QUIZ_NOT_READY` | Quiz is `processing` or `failed`. `details.status` |
 | 409 | `ATTEMPT_EXISTS` | Player already has an attempt for this quiz (only one is allowed) |
 | 409 | `ATTEMPT_FINISHED` | Answer or hint after the attempt was finished |
@@ -41,7 +43,7 @@ Every non-2xx response, including validation errors and unhandled exceptions, ha
 | 429 | `RATE_LIMITED` | Per-IP limit hit. `details.limit` (e.g. `uploads`) |
 | 429 | `GENERATION_QUEUE_FULL` | Too many quizzes generating/queued |
 | 500 | `INTERNAL_ERROR` | Anything unexpected (logged server-side, generic message) |
-| 503 | `AI_UNAVAILABLE` | Provider down/timing out when a call is needed |
+| 503 | `AI_UNAVAILABLE` | Provider down/timing out when a call is needed, or the AI module failed to load (then `/api/quizmasters`, upload, starting an attempt and the cost endpoints return this; `/api/health` still answers with `ai_mode: stub`, `generation_available: false`) |
 | 503 | `BUDGET_EXHAUSTED` | Spending guard refuses new AI work. `details.provider` |
 
 ### Quiz failure codes
@@ -59,6 +61,7 @@ Content problems are found during background processing, so they arrive as a `fa
 | `ai_unavailable` | Provider failed during generation |
 | `budget_exhausted` | Budget guard stopped generation |
 | `interrupted` | Server restarted mid-processing ("interrupted, please re-upload") |
+| `internal_error` | Unexpected server-side bug during generation (details only in server logs) |
 
 ## Limits (env-configurable)
 
@@ -76,8 +79,13 @@ Content problems are found during background processing, so they arrive as a `fa
 | `OPENROUTER_BUDGET_USD` | `1.00` | Local spend cap for OpenRouter (owned by ai-agent) |
 | `XAI_BUDGET_USD` | `0` | Local spend cap for xAI (voice not built) |
 | `AI_MODE` | auto | `stub` forces stub; otherwise `live` when a key is set |
+| `DB_PATH` | `/data/quizmaster.db` | SQLite file (on the named volume) |
+| `UPLOAD_DIR` | `/data/uploads` | Stored uploads (on the named volume) |
+| `TRUSTED_PROXIES` | empty (compose sets `frontend`) | Comma list of IPs/hostnames whose `X-Forwarded-For` is trusted |
 
-Client IP = the socket peer, or the `X-Forwarded-For` value set by the frontend proxy (trusted only from that proxy).
+Rate-limit values use the form `N/second`, `N/minute`, `N/hour` or `N/day`.
+
+Client IP = the socket peer, or the last `X-Forwarded-For` entry when the peer is in `TRUSTED_PROXIES` (the frontend proxy). XFF from anyone else is ignored. The attempts-per-IP limit is permanent for that quiz, so its 429 sends `Retry-After: 86400` only because every 429 must carry one.
 
 ## Identity
 
@@ -142,7 +150,9 @@ Upload a document. `multipart/form-data`, one field `file`. Returns immediately;
 ```json
 202 { "id": "q_8f3a", "status": "processing" }
 ```
-Errors: 400/415 `FILE_REJECTED`, 413 `FILE_TOO_LARGE`, 429 `RATE_LIMITED`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED` (live mode, guard already refusing).
+Errors: 400/415 `FILE_REJECTED`, 413 `FILE_TOO_LARGE`, 422 `VALIDATION_ERROR` (no `file` field), 429 `RATE_LIMITED`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED` (live mode, guard already refusing), 503 `AI_UNAVAILABLE`.
+
+The quiz `title` starts as the sanitized filename and becomes the generated title once `ready`.
 
 The original filename is used only for display (sanitized); the stored file gets a server-generated name.
 
@@ -231,7 +241,7 @@ Resume after a page reload. Header `X-Attempt-Token`.
   ]
 }
 ```
-Only already-spent hints and already-answered results appear.
+Only already-spent hints and already-answered results appear. Questions left unanswered at finish keep `answer: null` (their correct answer is never revealed).
 Errors: 404 `ATTEMPT_NOT_FOUND`.
 
 ### POST /api/attempts/{attempt_id}/answers
