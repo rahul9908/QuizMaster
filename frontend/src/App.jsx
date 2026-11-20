@@ -4,6 +4,7 @@ import Library from './Library.jsx';
 import Play from './Play.jsx';
 import Edit from './Edit.jsx';
 import Bell from './Bell.jsx';
+import QuizChat from './Chat.jsx';
 import { QuizPage } from './Library.jsx';
 import Ico, { BrandMark } from './icons.jsx';
 import { Btn, ScreenGlow, Skel, Tip, ToastHost } from './ui.jsx';
@@ -76,9 +77,9 @@ export default function App() {
     setUser(null);
   }
 
-  function play(attemptId) {
+  function play(attemptId, fromHistory = false) {
     localStorage.setItem(CURRENT_KEY, attemptId);
-    setView({ name: 'play', attemptId });
+    setView({ name: 'play', attemptId, fromHistory });
   }
 
   function go(name) {
@@ -96,7 +97,7 @@ export default function App() {
         attemptId={view.attemptId}
         onFinished={(result) => {
           localStorage.removeItem(CURRENT_KEY);
-          setView({ name: 'results', result });
+          setView({ name: 'results', result, fromHistory: !!view.fromHistory });
         }}
         onLeave={() => go('library')}
       />
@@ -105,10 +106,10 @@ export default function App() {
     body = <QuizPage key={view.quizId} quizId={view.quizId} user={user} onPlay={play} onLibrary={() => go('library')} />;
   else if (view.name === 'notfound')
     body = <NotFound title="Page not found" onLibrary={() => go('library')} />;
-  else if (view.name === 'results') body = <Results result={view.result} go={go} />;
+  else if (view.name === 'results') body = <Results result={view.result} go={go} fromHistory={view.fromHistory} />;
   else if (view.name === 'edit') body = <Edit key={view.quizId} quizId={view.quizId} onBack={() => go('library')} />;
   else if (view.name === 'leaderboard') body = <Leaderboard user={user} quizId={view.quizId || ''} onSelect={(id) => setView({ name: 'leaderboard', quizId: id })} />;
-  else if (view.name === 'me') body = <History user={user} onPlay={play} />;
+  else if (view.name === 'me') body = <History user={user} onPlay={play} onBoard={(quizId) => setView({ name: 'leaderboard', quizId })} />;
   else body = <Library user={user} health={health} onPlay={play}
       onEdit={(quizId) => setView({ name: 'edit', quizId })} onBoard={(quizId) => setView({ name: 'leaderboard', quizId })} />;
 
@@ -182,9 +183,10 @@ function Login({ onLogin, initialError }) {
   );
 }
 
-function Results({ result, go }) {
+function Results({ result, go, fromHistory }) {
   const qm = result.quizmaster;
-  const mood = verdictMood(result.correct, result.total);
+  const [chatMood, setChatMood] = useState(null);
+  const mood = chatMood || verdictMood(result.correct, result.total);
   const voice = useVoice(result.attempt_id, qm?.id);
   const said = useRef(false);
   useEffect(() => {
@@ -201,8 +203,11 @@ function Results({ result, go }) {
       {!qm && result.verdict && <blockquote><p>{result.verdict}</p></blockquote>}
       <p className="actions">
         <Btn variant="primary" icon="library" onClick={() => go('library')}>Library</Btn>
-        <Btn icon="board" onClick={() => go('leaderboard')}>Overall</Btn>
+        {fromHistory
+          ? <Btn icon="back" onClick={() => go('me')}>Back to history</Btn>
+          : <Btn icon="board" onClick={() => go('leaderboard')}>Overall</Btn>}
       </p>
+      <QuizChat attemptId={result.attempt_id} voice={voice} onMood={setChatMood} name={qm?.name} />
       <QuizBoard quizId={result.quiz_id} mine={result.display_name} />
     </section>
   );
@@ -255,7 +260,7 @@ function Leaderboard({ user, quizId, onSelect }) {
   );
 }
 
-function History({ user, onPlay }) {
+function History({ user, onPlay, onBoard }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
   useEffect(() => {
@@ -287,15 +292,18 @@ function History({ user, onPlay }) {
                         {a.quiz_title}
                         {a.counts_for_leaderboard === false && <small title="Your own upload"> (not ranked)</small>}
                       </td>
+                      <td>{a.display_name || a.attempt_number}</td>
                       <td>{a.correct} / {a.total}</td>
                       <td>{a.hints_used}</td>
                       <td>{a.finished ? 'Finished' : 'In progress'}</td>
                       <td>{new Date(a.started_at).toLocaleString()}</td>
                       <td>
                         {local ? (
-                          <Btn icon={a.finished ? 'flag' : 'play'} onClick={() => onPlay(local)}>{a.finished ? 'Result' : 'Resume'}</Btn>
+                          <Btn icon={a.finished ? 'flag' : 'play'} onClick={() => onPlay(local, a.finished)}>{a.finished ? 'Result' : 'Resume'}</Btn>
+                        ) : a.finished ? (
+                          <Btn icon="board" title="Chat is available in the browser you played on" onClick={() => onBoard(a.quiz_id)}>Ranking</Btn>
                         ) : (
-                          !a.finished && <small>Other browser</small>
+                          <small>Other browser</small>
                         )}
                       </td>
                     </tr>
@@ -322,9 +330,19 @@ function QuizBoard({ quizId, mine }) {
       <Err error={err} />
       {!data && !err && <Skel rows={3} label="Loading leaderboard" />}
       {data && data.entries.length === 0 && <p className="meta">No attempts yet.</p>}
-      {data && data.entries.length > 0 && <QuizTable entries={data.entries} mine={mine} />}
+      {data && data.entries.length > 0 && <><RankLine entries={data.entries} mine={mine} /><QuizTable entries={data.entries} mine={mine} /></>}
     </section>
   );
+}
+
+function RankLine({ entries, mine }) {
+  const row = entries.find((e) => e.display_name === mine);
+  const n = entries.filter((e) => e.counts_for_leaderboard).length;
+  let t;
+  if (!row) t = entries.length >= 50 ? 'Your attempt is not in the top 50 shown.' : '';
+  else if (!row.counts_for_leaderboard) t = 'Your own quiz: not ranked';
+  else t = `Your rank: #${row.rank} of ${n}${entries.length >= 50 ? '+' : ''}`;
+  return t ? <p className="rank-line"><strong>{t}</strong></p> : null;
 }
 
 function QuizTable({ entries, mine }) {

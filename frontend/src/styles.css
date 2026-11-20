@@ -432,3 +432,30 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
 .upload .dup { margin-top: var(--s3); padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: 8px; background: var(--accent-soft); }
 .upload .dup p { margin: 0 0 var(--s2); }
 .upload .dup .actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0; }
+
+/* post-quiz chat */
+.chat { margin: var(--s5) 0; padding: var(--s4); border: 1px solid var(--line); border-radius: 12px; background: var(--bg1); max-width: 100%; }
+.chat h3 { margin-bottom: var(--s3); }
+.chat-chips { display: flex; flex-wrap: wrap; gap: var(--s2); margin-bottom: var(--s3); }
+.chat-chips button { border: 1px solid var(--line); border-radius: 999px; min-height: var(--h); }
+.chat-log { display: flex; flex-direction: column; gap: var(--s3); max-height: 320px; min-height: 80px; overflow-y: auto; padding: var(--s3); background: var(--surface); border-radius: 8px; }
+.chat-msg { max-width: 85%; padding: var(--s3) var(--s4); border-radius: 14px; }
+.chat-msg p { margin: 0; }
+.chat-msg.me { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-bottom-right-radius: 4px; }
+.chat-msg.qm { align-self: flex-start; background: var(--bg1); border: 1px solid var(--line); border-bottom-left-radius: 4px; }
+.chat-who { display: block; font-size: var(--t1); font-weight: 600; color: var(--muted); margin-bottom: 2px; }
+.chat-src { display: block; margin-top: var(--s1); font-size: var(--t1); color: var(--muted); }
+.chat-note { display: block; margin-top: var(--s2); color: var(--muted); }
+.chat-form { display: flex; gap: var(--s2); margin-top: var(--s3); }
+.chat-form input { flex: 1; min-width: 0; }
+.chat-form button { flex: none; width: var(--h); padding: 0; }
+.chat-mic.on { background: var(--bad-bg); color: var(--bad); animation: chat-pulse 1.2s ease-in-out infinite alternate; }
+@keyframes chat-pulse { to { box-shadow: 0 0 0 6px rgba(208, 58, 58, 0.18); } }
+.chat button:focus-visible, .chat input:focus-visible, .chat-log:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .chat-mic.on { animation: none; } }
+@media (max-width: 719px) {
+  .chat-chips button, .chat-form button, .chat-form input { min-height: 44px; }
+  .chat-form button { width: 44px; }
+  .chat-msg { max-width: 92%; }
+}
+.rank-line { margin: var(--s2) 0 var(--s3); font-size: var(--t4); }

@@ -1,7 +1,8 @@
 """Public interface of the AI pipeline (backend codes against this only)."""
 import threading
 
-from . import budget, llm, tts
+from . import budget, chat, llm, tts
+from .chat import CHAT_LINES
 from .tts import VoiceUnavailable
 from .generate import ai_mode, generate_quiz, quiz_worst_case, regenerate_question, validate_edit
 from .models import BudgetExhausted, InvalidQuestion, GeneratedQuiz, PersonaLines, Question, QuizGenerationError
@@ -10,7 +11,13 @@ from .persona import DEFAULT_PERSONA, PERSONAS
 __all__ = ["init", "ai_mode", "generation_available", "PERSONAS", "DEFAULT_PERSONA", "generate_quiz", "regenerate_question", "validate_edit", "InvalidQuestion",
            "QuizGenerationError", "BudgetExhausted", "quiz_cost", "costs_summary",
            "GeneratedQuiz", "Question", "PersonaLines", "speak", "voice_available", "VoiceUnavailable",
-           "budget_scope"]
+           "budget_scope", "chat_reply", "CHAT_LINES"]
+
+
+def chat_reply(quiz_id: str, persona: str, path: str, source_type: str, message: str,
+               question: dict | None = None) -> dict:
+    """The quizmaster's answer to a player's question about the document (see ai/chat.py)."""
+    return chat.reply(quiz_id, persona, path, source_type, message, question)
 
 
 def init(db_path: str) -> None:

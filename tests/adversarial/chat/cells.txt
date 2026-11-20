@@ -1,0 +1,7 @@
+Cells are the basic unit of life. Every living organism is made of one or more cells.
+The nucleus stores the cell's DNA, which carries genetic information from parent to offspring.
+Mitochondria produce most of the cell's energy in the form of ATP, which is why they are called the powerhouse of the cell.
+Ribosomes build proteins by reading instructions copied from DNA. Some ribosomes float freely and some sit on the rough endoplasmic reticulum.
+The cell membrane controls what enters and leaves the cell. It is made of a double layer of lipids with embedded proteins.
+Plant cells also have a rigid cell wall made of cellulose and chloroplasts that carry out photosynthesis using sunlight.
+Cell division by mitosis produces two identical daughter cells and is used for growth and repair of tissue.

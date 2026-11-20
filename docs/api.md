@@ -45,8 +45,9 @@ Every non-2xx response, including validation errors and unhandled exceptions, ha
 | 422 | `INVALID_QUESTION` | Hand edit failed validation. `details.issues`: list of every problem found, from `quote_not_found`, `bad_options` (need 4 distinct non-empty), `bad_correct_index` (0-3), `hint_reveals_answer`, `bad_hints` (need 3 hints), `empty_text`, `too_long` (also for an over-length `text`/`source_quote`), `duplicate_question` (same text or source quote as another current question) |
 | 422 | `INVALID_USERNAME` | Username fails normalization rules. `details.issue` |
 | 409 | `DUPLICATE_DOCUMENT` | Upload of a file already in the library (same bytes). `details`: `quiz_id`, `title`, `status` of that quiz (its original when it is itself a refused copy). Nothing is generated |
-| 429 | `RATE_LIMITED` | Limit hit. `details.limit`: `uploads`, `uploads_daily` (per client IP), `ai_jobs` (all clients together), `players`, `attempt_starts`, `regenerations` (per quiz), `regenerations_ip`, `regenerations_daily` (per client IP), `retry_requests`, `notifications`, `speech` |
+| 429 | `RATE_LIMITED` | Limit hit. `details.limit`: `uploads`, `uploads_daily` (per client IP), `ai_jobs` (all clients together), `players`, `attempt_starts`, `regenerations` (per quiz), `regenerations_ip`, `regenerations_daily` (per client IP), `retry_requests`, `notifications`, `speech`, `chat_attempt` (this attempt's chat questions are used up; `details.reply` is the quizmaster's line to show), `chat` (per client IP), `chat_global` (all clients) |
 | 429 | `GENERATION_QUEUE_FULL` | Too many quizzes generating/queued |
+| 409 | `ATTEMPT_NOT_FINISHED` | Chat with the quizmaster opens only after the attempt is finished |
 | 429 | `TOO_MANY_IN_PROGRESS` | This client IP already has `GENERATIONS_PER_IP` jobs generating or waiting |
 | 500 | `INTERNAL_ERROR` | Anything unexpected (logged server-side, generic message) |
 | 503 | `AI_UNAVAILABLE` | Provider down/timing out when a call is needed, or the AI module failed to load (then `/api/quizmasters`, upload, starting an attempt and the cost endpoints return this; `/api/health` still answers with `ai_mode: stub`, `generation_available: false`) |
@@ -63,7 +64,7 @@ Content problems are found during background processing, so they arrive as a `fa
 | `corrupt` | File can't be parsed |
 | `empty` | No usable text |
 | `too_short` | Too little text for a quiz: under `MIN_DOC_CHARS` characters or `MIN_DOC_WORDS` different words. Found before any AI call ($0) |
-| `duplicate` | Same text as a quiz already in the library (a renamed or re-saved copy). Found before any AI call ($0); `duplicate_of` names that quiz. Not retryable |
+| `duplicate` | Same text as a quiz already in the library (a renamed or re-saved copy). Found before any AI call ($0); `duplicate_of` names that quiz. Not retryable. The text fingerprint compares lowercase words only, so punctuation and spacing changes still match |
 | `too_many_pages` | Over `MAX_PDF_PAGES` |
 | `too_few_questions` | Fewer than 5 valid questions after validation and one retry |
 | `ai_unavailable` | Provider failed during generation |
@@ -83,7 +84,7 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 | `UPLOAD_TIMEOUT_S` | `60` | Seconds allowed to receive the whole upload body; slower → 408 `REQUEST_TIMEOUT`. A queue slot is reserved only after the file is fully received and validated |
 | `UPLOAD_RATE_LIMIT` | `5/hour` | Uploads per client IP. Retries and whole-quiz regenerations count here too (each makes a full quiz) |
 | `UPLOAD_DAILY_LIMIT` | `15/day` | The same, per day; more -> 429 `RATE_LIMITED`, `details.limit: "uploads_daily"` |
-| `AI_JOBS_GLOBAL_LIMIT` | `30/hour` | Every AI generation job (upload, retry, regeneration) from all clients together, so changing IP doesn't help; more -> 429 `RATE_LIMITED`, `details.limit: "ai_jobs"`. Refused uploads (duplicates, bad files) don't count |
+| `AI_JOBS_GLOBAL_LIMIT` | `30/hour` | Every AI generation job (upload, retry, regeneration) from all clients together, so changing IP doesn't help; more -> 429 `RATE_LIMITED`, `details.limit: "ai_jobs"`. Refused uploads (duplicates, bad files) don't count, and a job that fails before any AI call (`scanned`, `encrypted`, `corrupt`, `empty`, `too_short`, `too_many_pages`, `duplicate`) gives its token back |
 | `GENERATIONS_PER_IP` | `2` | Jobs one client IP may have generating or waiting; more -> 429 `TOO_MANY_IN_PROGRESS` |
 | `PLAYER_CREATE_RATE_LIMIT` | `30/hour` | Player creations per client IP |
 | `ATTEMPT_START_RATE_LIMIT` | `60/hour` | Attempt starts (`POST /quizzes/{id}/attempts`) per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "attempt_starts"` |
@@ -95,7 +96,11 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 | `REGENERATIONS_PER_IP` | `10/hour` | Owner regenerations per client IP across all quizzes; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations_ip"` |
 | `REGENERATIONS_PER_QUIZ` | `10/hour` | Owner regenerations (whole + single question) per quiz; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations"`. Budget guard also applies (503 `BUDGET_EXHAUSTED`) |
 | `REGENERATIONS_PER_IP_DAILY` | `30/day` | Owner regenerations per client IP per day; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations_daily"` |
-| `AI_DAILY_BUDGET_SHARE` | `0.25` | Share of each provider's budget that may be spent per UTC day, so one bad day can't drain it; `1` turns the daily cap off. When it binds, `BUDGET_EXHAUSTED` has `details.scope: "daily"` |
+| `AI_DAILY_BUDGET_SHARE` | `0.25` | Share of each provider's budget that may be spent per UTC day, so one bad day can't drain it; `1` turns the daily cap off, `0` blocks all spending, a non-number falls back to `0.25`. When it binds, `BUDGET_EXHAUSTED` has `details.scope: "daily"` |
+| `CHAT_MESSAGES_PER_ATTEMPT` | `10` | Answered chat questions per finished attempt (nudges and outages don't count) |
+| `CHAT_RATE_LIMIT` / `CHAT_GLOBAL_LIMIT` | `60/hour` / `600/hour` | Chat messages per client IP / from all clients together |
+| `CHAT_MAX_TOKENS` / `CHAT_DEADLINE_S` | `1500` / `25` | Most output tokens per chat reply / seconds before a reply gives up (calm `unavailable` line) |
+| `CHAT_BUDGET_SHARE` | `0.1` | Share of the OpenRouter budget chat may spend per UTC day (today's `play` spend plus open reservations); beyond it the quizmaster gives the calm `unavailable` line. A chat call is a single try (no retries) |
 | `MIN_DOC_CHARS` / `MIN_DOC_WORDS` | `300` / `50` | Smallest document worth a quiz (characters / different words); less fails as `too_short` before any AI call |
 | `OPENROUTER_BUDGET_USD` | `1.00` | Local spend cap for OpenRouter (owned by ai-agent) |
 | `XAI_BUDGET_USD` | `0` | Local spend cap for xAI (quizmaster voice). `0` = browser voice only |
@@ -481,12 +486,32 @@ Overall spend against budget.
 
 - Quiz deletion, auth/passwords, recovering a lost edit key, restoring a superseded question version.
 
+### POST /api/attempts/{attempt_id}/chat
+After finishing, the player can ask the attempt's quizmaster about the document (feedback, "explain question 3", anything in the document). Header `X-Attempt-Token`. Body:
+```json
+{ "message": "Why does the nucleus matter?", "question_id": "qn_7c1d" }
+```
+`message`: 1-300 characters. `question_id` (optional): a question of this attempt to explain; the reply may give its answer, since the attempt is finished.
+```json
+200 { "reply": "The nucleus stores the genetic material (page 4).", "kind": "answer",
+      "sources": [{ "type": "page", "page": 4 }], "reply_id": 12, "remaining": 9 }
+```
+- `kind`: `answer` (from the document; `sources` are the passages it used, same shape as `source_location`), `off_topic` (not covered by the document: a short in-character nudge to read it again; when nothing in the document matches there is no AI call at all), `unavailable` (AI down, too slow, or budget used up: a calm in-character line; never an error).
+- Every paid AI call counts toward `CHAT_MESSAGES_PER_ATTEMPT`, whatever `kind` comes back (an off-topic verdict from the model, or a reply the server rejected and replaced with `unavailable`, was still paid for). Free replies (no AI call, or budget refused before any call, or the file gone) don't count. The cap is checked and a slot taken in one transaction before the AI call, so concurrent requests can't exceed it. `remaining` is what's left for this attempt.
+- `reply` is plain text, at most 400 characters, in the quizmaster's voice. The player's message is not stored; the reply is (so `reply_id` can be spoken by `POST /api/attempts/{attempt_id}/speech`).
+- Answers come only from the document: the server picks the 3 passages that best match the question (word overlap, no extra service) and sends only those, wrapped as untrusted data; sentences that read like instructions to an AI are dropped first. In stub mode (no key) the reply quotes the best-matching sentence.
+- Cost: one small AI call per `answer` (`CHAT_MAX_TOKENS`), reserved and settled by the budget guard and booked to the quiz's `play` cost (`GET /api/quizzes/{id}/cost`).
+
+Errors: 404 `ATTEMPT_NOT_FOUND` (also missing/wrong token), 404 `QUESTION_NOT_FOUND`, 409 `ATTEMPT_NOT_FINISHED`, 422 `VALIDATION_ERROR` (empty or over 300 characters), 429 `RATE_LIMITED` (`chat_attempt` with `details.reply`, `chat`, `chat_global`), 503 `AI_UNAVAILABLE` (only if the AI module failed to load).
+
 ### POST /api/attempts/{attempt_id}/speech
 The quizmaster's voice for one line of this attempt's quizmaster (xAI text-to-speech). Header `X-Attempt-Token` (only people actually playing can use it). Body:
 ```json
 { "text": "<one of this quiz's lines for the attempt's quizmaster>" }
 ```
-The server picks the tone from the line (intro: neutral; right-answer reactions and the high/mid verdicts: happy, with a light chuckle; wrong-answer reactions and the low verdict: sad, with a sigh). Any `mood` sent by the client is ignored, so each line is one paid recording.
+or `{ "reply_id": 12 }`: one of this attempt's own chat replies (see `POST /api/attempts/{attempt_id}/chat`), spoken in a neutral tone. A `reply_id` from another attempt is refused (422).
+
+For a `text` line the server picks the tone from the line (intro: neutral; right-answer reactions and the high/mid verdicts: happy, with a light chuckle; wrong-answer reactions and the low verdict: sad, with a sigh). Any `mood` sent by the client is ignored, so each line is one paid recording.
 - `200` `audio/mpeg`: the MP3.
 - `204` (empty): no voice right now (no xAI key, voice budget used up, provider unreachable). The UI switches to the browser's built-in voice (free, client-side) for the rest of the page; play is unaffected. When `GET /api/health` reports `voice_available: false` the UI uses the browser voice from the start and never calls this endpoint.
 - `422 VALIDATION_ERROR`: `text` is not one of this quiz's own lines for the attempt's quizmaster (intro, a reaction, or a verdict). Arbitrary text is refused, so the endpoint cannot be used to synthesize anything on the app's budget. These lines never contain answers.
@@ -494,3 +519,8 @@ The server picks the tone from the line (intro: neutral; right-answer reactions 
 
 Each line is synthesized once per voice and cached on the data volume, so replays are free. Every real call goes through the xAI budget guard and the ledger (provider `xai`, phase `play`, cost = characters x $15 / 1M), which makes "cost to play" a real number in `GET /api/quizzes/{id}/cost`.
 
+
+### Refused uploads, refunds and fingerprints
+- The per-IP upload limits are only checked up front; they are counted (with the global `ai_jobs` limit) after the file is received, validated and found not to be a duplicate. So 409 `DUPLICATE_DOCUMENT`, 413, 415 and 408 don't use the 5/hour or 15/day upload quota. A retry reserves its queue slot first, so a `TOO_MANY_IN_PROGRESS` refusal doesn't use quota either.
+- A job that fails at $0 (see `ai_jobs` above) refunds its global `ai_jobs` token, so throwaway files can't lock everyone out. The per-IP upload quota is not refunded.
+- File and text fingerprints are kept on failed quizzes too (cost-safe: the owner can retry, others are told to ask the owner; otherwise a document that keeps failing after paid AI calls could be uploaded again and again).

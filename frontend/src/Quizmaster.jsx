@@ -91,23 +91,24 @@ export function useVoice(attemptId, persona) {
     synth.speak(u);
   }
 
-  const speak = useCallback(async (text, mood = 'neutral') => {
+  const speak = useCallback(async (text, mood = 'neutral', opts = {}) => {
     if (!text || !attemptId || !persona || !mode || mutedRef.current) return;
     stop();
     const my = seq.current;
+    const key = opts.replyId ? `r:${opts.replyId}` : text; // chat replies are spoken by id
     if (mode === 'xai' && !xaiDown.current) {
-      let url = urls.current.get(text);
+      let url = urls.current.get(key);
       if (!url) {
         try { // the server picks the tone; `mood` only shapes the browser voice below
           const res = await fetch(`${BASE}/attempts/${encodeURIComponent(attemptId)}/speech`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Attempt-Token': getToken(attemptId) || '' },
-            body: JSON.stringify({ text }),
+            body: JSON.stringify(opts.replyId ? { reply_id: opts.replyId } : { text }),
             signal: AbortSignal.timeout(8000),
           });
           if (res.status === 200) {
             url = URL.createObjectURL(await res.blob());
-            urls.current.set(text, url);
+            urls.current.set(key, url);
           }
         } catch {
           /* timeout or offline */

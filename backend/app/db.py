@@ -118,6 +118,15 @@ CREATE TABLE IF NOT EXISTS notifications (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS notifications_quiz ON notifications (quiz_id, id);
+CREATE TABLE IF NOT EXISTS chat_messages (  -- the quizmaster's replies after a quiz (the player's text isn't kept)
+    id         INTEGER PRIMARY KEY,
+    attempt_id TEXT NOT NULL REFERENCES attempts(id),
+    reply      TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('answer', 'off_topic', 'unavailable', 'pending')),
+    created_at TEXT NOT NULL,
+    counted    INTEGER NOT NULL DEFAULT 1  -- 1 = a paid call (or one in flight): uses the per-attempt cap
+);
+CREATE INDEX IF NOT EXISTS chat_attempt ON chat_messages (attempt_id);
 """
 SCHEMA = SCHEMA.replace("{QUESTIONS_DDL}", QUESTIONS_DDL.format(t="IF NOT EXISTS questions") + ";").replace("{ATTEMPTS_DDL}", ATTEMPTS_DDL.format(t="IF NOT EXISTS attempts") + ";")
 

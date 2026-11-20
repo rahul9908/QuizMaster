@@ -1,6 +1,7 @@
 """OpenRouter client (httpx). Every HTTP attempt: reserve worst case -> call -> settle to the
 cost reported in the response's `usage.cost`. Retries (max 2) only on 429, 5xx, timeout."""
 import json
+import logging
 import os
 import threading
 import time
@@ -17,6 +18,7 @@ _FALLBACK_PRICE = ("0.10", "0.50")
 TRANSPORT: httpx.BaseTransport | None = None  # tests inject httpx.MockTransport; never real network in tests
 _price_cache: dict = {}
 _lock = threading.Lock()
+log = logging.getLogger(__name__)
 
 
 def api_key() -> str:
@@ -105,9 +107,12 @@ def _actual_cost(usage: dict, worst: float) -> tuple[float, str]:
 
 
 def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int, phase: str = "make",
-              deadline: float | None = None):
+              deadline: float | None = None, tries: int = 3, play_share: float | None = None,
+              plain_key: str | None = None):
     """Returns the parsed JSON object from the model, or None if the reply wasn't valid JSON.
-    `deadline` is a time.monotonic() value; no attempt starts or runs past it.
+    `deadline` is a time.monotonic() value; no attempt starts or runs past it. `tries` = most HTTP attempts.
+    `play_share`: cap on today's openrouter 'play' spend as a share of the budget (checked with the reservation).
+    `plain_key`: if the model answers in plain text instead of JSON, return {plain_key: text}.
     Raises BudgetExhausted or QuizGenerationError('ai_unavailable')."""
     m = model()
     body = {
@@ -121,13 +126,13 @@ def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int,
     maybe_refresh_key_limit()
     worst = worst_case(sum(len(x["content"]) for x in messages), max_tokens)
     backoff = float(os.environ.get("AI_RETRY_BACKOFF_S", "1.0"))
-    for attempt in range(3):
+    for attempt in range(max(1, tries)):
         if attempt:
             time.sleep(backoff * 2 ** (attempt - 1))
         left = None if deadline is None else deadline - time.monotonic()
         if left is not None and left < 2:
             raise QuizGenerationError("ai_unavailable", "The AI provider took too long. Try again later.")
-        rid = budget.reserve("openrouter", quiz_id, phase, m, worst)
+        rid = budget.reserve("openrouter", quiz_id, phase, m, worst, play_share)
         settled = False
         try:
             try:
@@ -174,7 +179,14 @@ def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int,
             choices = data.get("choices") or []
             if not choices:
                 continue  # 200 with an error body = upstream failure; treat like 5xx
-            return _parse_json((choices[0].get("message") or {}).get("content"))
+            content = (choices[0].get("message") or {}).get("content")
+            obj = _parse_json(content)
+            if obj is None and plain_key and isinstance(content, str) and content.strip():
+                return {plain_key: content.strip()}
+            if obj is None:
+                log.warning("model returned no usable content (finish_reason=%s, completion_tokens=%s)",
+                            choices[0].get("finish_reason"), usage.get("completion_tokens"))
+            return obj
         finally:
             if not settled:  # unexpected exception: release the hold, record nothing billed
                 budget.settle(rid, tokens_in=0, tokens_out=0, cost=0.0, cost_source="none", status="client_error")

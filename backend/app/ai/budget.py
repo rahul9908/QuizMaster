@@ -7,6 +7,7 @@ settled to the provider-reported cost afterwards, so concurrent calls can't over
 """
 import os
 import sqlite3
+import logging
 import time
 from datetime import datetime, timezone
 
@@ -15,6 +16,7 @@ from .models import BudgetExhausted
 PROVIDERS = ("openrouter", "xai")
 _DEFAULT_BUDGET = {"openrouter": "1.00", "xai": "0"}
 _DB: str | None = None
+log = logging.getLogger(__name__)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS ai_calls(
@@ -78,12 +80,30 @@ def safety_margin() -> float:
 
 def daily_share() -> float:
     """Share of each provider's budget that may be spent per UTC day (AI_DAILY_BUDGET_SHARE), so one
-    bad day can't drain everything. 1 (or anything outside 0..1) = no daily cap."""
+    bad day can't drain everything. Fails closed: 0 = no spending today, junk or negative = the default
+    0.25 (with a warning), 1 or more = no daily cap."""
+    raw = os.environ.get("AI_DAILY_BUDGET_SHARE", "0.25")
     try:
-        share = float(os.environ.get("AI_DAILY_BUDGET_SHARE", "0.25"))
+        share = float(raw)
     except ValueError:
-        return 1.0
-    return share if 0 < share < 1 else 1.0
+        share = -1.0
+    if not share >= 0:  # junk, negative, or NaN
+        log.warning("AI_DAILY_BUDGET_SHARE=%r is not a number from 0 up; using 0.25", raw)
+        return 0.25
+    return min(share, 1.0)
+
+
+def chat_share() -> float:
+    """Share of the openrouter budget the post-quiz chat may spend per UTC day (CHAT_BUDGET_SHARE)."""
+    raw = os.environ.get("CHAT_BUDGET_SHARE", "0.1")
+    try:
+        share = float(raw)
+    except ValueError:
+        share = -1.0
+    if not share >= 0:
+        log.warning("CHAT_BUDGET_SHARE=%r is not a number from 0 up; using 0.1", raw)
+        return 0.1
+    return min(share, 1.0)
 
 
 def _state(c: sqlite3.Connection, provider: str) -> dict:
@@ -120,8 +140,10 @@ def scope(provider: str) -> str:
         c.close()
 
 
-def reserve(provider: str, quiz_id: str | None, phase: str, model: str, amount: float) -> int:
-    """Atomically hold `amount` (worst case) or raise BudgetExhausted."""
+def reserve(provider: str, quiz_id: str | None, phase: str, model: str, amount: float,
+            play_share: float | None = None) -> int:
+    """Atomically hold `amount` (worst case) or raise BudgetExhausted. `play_share` also caps today's
+    'play' spend (ledger rows + open play reservations) at that share of the provider's budget."""
     c = _conn()
     try:
         c.execute("BEGIN IMMEDIATE")
@@ -129,6 +151,15 @@ def reserve(provider: str, quiz_id: str | None, phase: str, model: str, amount: 
         if round(amount + safety_margin(), 9) > st["remaining"]:
             c.execute("ROLLBACK")
             raise BudgetExhausted(provider)
+        if play_share is not None:
+            midnight = datetime.now(timezone.utc).strftime("%Y-%m-%dT00:00:00Z")
+            used = c.execute("SELECT COALESCE(SUM(cost_usd),0) FROM ai_calls WHERE provider=? AND phase='play' "
+                             "AND created_at>=?", (provider, midnight)).fetchone()[0]
+            used += c.execute("SELECT COALESCE(SUM(amount_usd),0) FROM ai_reservations WHERE provider=? "
+                              "AND phase='play'", (provider,)).fetchone()[0]
+            if round(amount + used, 9) > round(st["budget"] * play_share, 9):
+                c.execute("ROLLBACK")
+                raise BudgetExhausted(provider, "Today's chat budget is used up.")
         rid = c.execute("""INSERT INTO ai_reservations(provider,quiz_id,phase,model,amount_usd,created_at)
                            VALUES(?,?,?,?,?,?)""", (provider, quiz_id, phase, model, amount, _now())).lastrowid
         c.execute("COMMIT")

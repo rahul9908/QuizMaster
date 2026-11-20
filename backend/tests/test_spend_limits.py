@@ -136,3 +136,34 @@ def wait_regen(c, qid, timeout=5.0):
             return
         time.sleep(0.02)
     raise AssertionError("still regenerating")
+
+
+def test_refused_uploads_do_not_use_upload_quota(make_client, fake_ai):
+    c = make_client(UPLOAD_RATE_LIMIT="2/hour")
+    assert upload_txt(c, data=DOC_A).status_code == 202
+    assert upload_txt(c, data=DOC_A).status_code == 409  # duplicate: free
+    bad = c.post("/api/quizzes", files={"file": ("x.exe", b"MZ\x00\x00", "application/octet-stream")})
+    assert bad.status_code == 415  # wrong type: free
+    assert upload_txt(c).status_code == 202  # the second of two
+    assert upload_txt(c).status_code == 429
+
+
+def test_job_that_fails_before_any_ai_call_gives_back_its_global_token(make_client, fake_ai):
+    c = make_client(AI_JOBS_GLOBAL_LIMIT="1/hour")
+
+    def too_short(*a, **k):
+        raise fake_ai.QuizGenerationError("too_short", "tiny")
+
+    real = fake_ai.generate_quiz
+    fake_ai.generate_quiz = too_short
+    r = upload_txt(c)
+    assert wait_quiz(c, r.json()["id"])["failure_code"] == "too_short"
+    fake_ai.generate_quiz = real
+    assert upload_txt(c).status_code == 202  # not locked out by a $0 failure
+
+
+def test_fingerprint_ignores_punctuation_and_spacing():
+    from app.worker import text_fingerprint
+    a = text_fingerprint("The cell, membrane: controls\n what enters -- 42 times!")
+    assert a == text_fingerprint("the CELL membrane controls what enters 42 times")
+    assert a != text_fingerprint("the cell membrane controls what enters 43 times")

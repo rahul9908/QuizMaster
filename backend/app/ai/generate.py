@@ -1,4 +1,5 @@
 """Quiz generation orchestration: ingest -> (stub | live model) -> validate -> shuffle."""
+import logging
 import os
 import random
 import re
@@ -13,6 +14,7 @@ from . import validate as _validate
 from .validate import check_question, mentions, place_answers
 
 MIN_Q, MAX_Q, ASK_Q = 5, 10, 8
+log = logging.getLogger(__name__)
 
 
 def ai_mode() -> str:
@@ -44,6 +46,12 @@ def generate_quiz(quiz_id: str, file_path: str, source_type: str, filename: str 
         ingest.require_enough_text(doc)
         if on_document:
             on_document(doc)
+        if phase == "make":  # whole-quiz regeneration ("edit") is the same file: already indexed
+            try:
+                from . import chat  # late import: chat needs ai_mode from this module
+                chat.index(quiz_id, doc)
+            except Exception:  # chat then indexes lazily on first use
+                log.warning("chat indexing failed for %s", quiz_id, exc_info=True)
         quiz = stub.build(doc) if mode == "stub" else _live(quiz_id, doc, filename, phase, avoid_quotes)
         _no_spoilers(quiz, filename)
     except BaseException:

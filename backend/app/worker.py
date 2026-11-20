@@ -6,6 +6,7 @@ Everything reads `worker.ai` at call time so tests can swap in a fake.
 import hashlib
 import json
 import logging
+import re
 import secrets
 import sqlite3
 import threading
@@ -28,7 +29,8 @@ FAILURE_CODES = {
 }
 
 
-RETRYABLE = {"ai_unavailable", "too_few_questions", "interrupted", "internal_error", "budget_exhausted"}
+FREE_FAILURES = {"scanned", "encrypted", "corrupt", "empty", "too_short", "too_many_pages", "duplicate"}
+RETRYABLE ={"ai_unavailable", "too_few_questions", "interrupted", "internal_error", "budget_exhausted"}
 
 
 class DuplicateDocument(Exception):
@@ -40,12 +42,13 @@ class DuplicateDocument(Exception):
 
 
 def text_fingerprint(text: str) -> str:
-    return hashlib.sha256(" ".join(text.lower().split()).encode()).hexdigest()
+    return hashlib.sha256(" ".join(re.findall(r"\w+", text.lower())).encode()).hexdigest()  # words only
 
 
 class Generator:
-    def __init__(self, db_path: str, max_concurrent: int, queue_max: int, per_ip: int = 2):
+    def __init__(self, db_path: str, max_concurrent: int, queue_max: int, per_ip: int = 2, on_free_failure=None):
         self.db_path = db_path
+        self.on_free_failure = on_free_failure  # called when a job failed before any AI call
         self.capacity = max_concurrent + queue_max
         self.per_ip = per_ip
         self.pool = ThreadPoolExecutor(max_workers=max_concurrent, thread_name_prefix="gen")
@@ -118,6 +121,8 @@ class Generator:
             except Exception as e:
                 code, reason = _failure(e)
                 original = getattr(e, "original_id", None)
+                if code in FREE_FAILURES and self.on_free_failure:  # cost $0: give the global job token back
+                    self.on_free_failure()
                 log.warning("quiz %s %s failed: %s (%s)", quiz_id, "regeneration" if regen else "generation",
                             code, type(e).__name__)
             with db.tx(conn):

@@ -34,6 +34,7 @@ class Doc:
     text: str = field(init=False)  # normalized full text
     _starts: list[int] = field(init=False, repr=False)
     _nums: list[int] = field(init=False, repr=False)
+    parts: list[str] = field(init=False, repr=False)  # normalized non-empty units, parallel to _nums
 
     def __post_init__(self):
         parts, self._starts, self._nums, pos = [], [], [], 0
@@ -46,6 +47,7 @@ class Doc:
             self._nums.append(num)
             pos += len(p) + 1
         self.text = " ".join(parts)
+        self.parts = parts
 
     def locate(self, quote: str) -> tuple[str, dict] | None:
         """Find quote (whitespace-normalized) in the document. Returns (document's own text, location)."""

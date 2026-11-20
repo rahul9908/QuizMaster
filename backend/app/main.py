@@ -68,8 +68,15 @@ class RateLimiter:
     def hit(self, key: str, limit: int, window: int, name: str) -> None:
         self.hit_many((key, limit, window, name))
 
-    def hit_many(self, *limits: tuple[str, int, int, str]) -> None:
-        """All or nothing: if any limit is full, none of them counts this request."""
+    def refund(self, key: str) -> None:
+        """Give back the newest token of a key (a job that failed before spending anything)."""
+        with self.lock:
+            if self.hits[key]:
+                self.hits[key].pop()
+
+    def hit_many(self, *limits: tuple[str, int, int, str], count: bool = True) -> None:
+        """All or nothing: if any limit is full, none of them counts this request.
+        count=False only checks (a request that may still be refused)."""
         now = time.monotonic()
         with self.lock:
             for key, limit, window, name in limits:
@@ -80,7 +87,7 @@ class RateLimiter:
                     wait = max(1, math.ceil(q[0] + window - now))
                     raise ApiError(429, "RATE_LIMITED", "Too many requests. Try again later.",
                                    {"limit": name}, retry_after=wait)
-            for key, *_ in limits:
+            for key, *_ in limits if count else ():
                 self.hits[key].append(now)
 
 
@@ -425,7 +432,21 @@ class NotificationsOut(BaseModel):
 
 
 class SpeechIn(BaseModel):
-    text: str = Field(min_length=1, max_length=400)
+    text: Optional[str] = Field(default=None, min_length=1, max_length=400)  # one of the quizmaster's lines
+    reply_id: Optional[int] = Field(default=None, ge=1)  # or one of its chat replies to this attempt
+
+
+class ChatIn(BaseModel):
+    message: str = Field(min_length=1, max_length=300)
+    question_id: Optional[str] = Field(default=None, max_length=40)  # "explain question N"
+
+
+class ChatOut(BaseModel):
+    reply: str
+    kind: str  # answer | off_topic | unavailable
+    sources: list[dict]
+    reply_id: int
+    remaining: int
 
 
 class SettingsIn(BaseModel):
@@ -686,7 +707,7 @@ def get_player(username: str, conn=Depends(get_db)):
 async def upload_quiz(request: Request):
     s: Settings = request.app.state.settings
     ip = client_ip(request)
-    request.app.state.limiter.hit_many(*upload_limits(s, ip))
+    request.app.state.limiter.hit_many(*upload_limits(s, ip), count=False)  # counted only once accepted
     ai = require_ai()
     require_generation(ai)
     length = request.headers.get("content-length", "")
@@ -707,7 +728,7 @@ async def upload_quiz(request: Request):
         # Queue slot reserved only once the file is fully received, validated and new.
         reserve_slot(gen, ip)
         reserved = True
-        request.app.state.limiter.hit(*ai_job_limit(s))
+        request.app.state.limiter.hit_many(*upload_limits(s, ip), ai_job_limit(s))
         quiz_id = os.path.basename(path).rsplit(".", 1)[0]
         name = clean_filename(upload_name, ext)
         edit_key = secrets.token_urlsafe(32)  # shown once; only the hash is stored
@@ -1137,8 +1158,12 @@ def retry_quiz(quiz_id: str, request: Request, conn=Depends(get_db), key: Option
     ai = require_ai()
     require_generation(ai)
     ip = client_ip(request)
-    st.limiter.hit_many(*upload_limits(st.settings, ip), ai_job_limit(st.settings))  # shares the upload budget
-    reserve_slot(st.gen, ip)
+    reserve_slot(st.gen, ip)  # first, so a refusal here doesn't use quota
+    try:
+        st.limiter.hit_many(*upload_limits(st.settings, ip), ai_job_limit(st.settings))  # shares the upload budget
+    except BaseException:
+        st.gen.release(ip)
+        raise
     try:  # atomic claim: of N concurrent retries exactly one flips failed -> processing
         won = conn.execute(
             "UPDATE quizzes SET status='processing', failure_code=NULL, failure_reason=NULL, ai_mode=? "
@@ -1206,8 +1231,13 @@ def quizmaster_speech(attempt_id: str, body: SpeechIn, request: Request, conn=De
     st = request.app.state
     st.limiter.hit(f"speech:{client_ip(request)}", *st.settings.speech_rate, "speech")
     a = load_attempt(conn, attempt_id, token)
-    text = body.text.strip()
-    mood = line_mood(persona_lines(conn, a["quiz_id"], a["quizmaster_id"]), text) if text else None
+    if body.reply_id is not None:  # a chat reply the server itself wrote for this attempt
+        row = conn.execute("SELECT reply FROM chat_messages WHERE id=? AND attempt_id=? AND kind!='pending' "
+                           "AND reply!=''", (body.reply_id, attempt_id)).fetchone()
+        text, mood = (row["reply"], "neutral") if row else ("", None)
+    else:
+        text = (body.text or "").strip()
+        mood = line_mood(persona_lines(conn, a["quiz_id"], a["quizmaster_id"]), text) if text else None
     if mood is None:
         raise ApiError(422, "VALIDATION_ERROR", "Only this quizmaster's own lines can be spoken.",
                        {"fields": [{"field": "text", "issue": "not a quizmaster line for this quiz"}]})
@@ -1219,6 +1249,68 @@ def quizmaster_speech(attempt_id: str, body: SpeechIn, request: Request, conn=De
     except ai.VoiceUnavailable:
         return Response(status_code=204)
     return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@api.post("/attempts/{attempt_id}/chat", response_model=ChatOut)
+def quizmaster_chat(attempt_id: str, body: ChatIn, request: Request, conn=Depends(get_db),
+                    token: Optional[str] = Token):
+    """Ask the quizmaster about the document once the quiz is finished (before, it would be a way
+    to get answers). Answers come only from the document; with nothing matching there is no AI
+    call. Capped per attempt, per IP and overall, and paid through the same budget guard."""
+    st = request.app.state
+    s: Settings = st.settings
+    a = load_attempt(conn, attempt_id, token)
+    if not a["finished_at"]:
+        raise ApiError(409, "ATTEMPT_NOT_FINISHED", "The quizmaster takes questions once the quiz is finished.")
+    message = body.message.strip()
+    if not message:
+        raise ApiError(422, "VALIDATION_ERROR", "Ask something.", {"fields": [{"field": "message", "issue": "empty"}]})
+    ai = require_ai()
+    lines = ai.CHAT_LINES.get(a["quizmaster_id"], ai.CHAT_LINES["deadpan"])
+    question = None
+    if body.question_id:
+        q = load_question(conn, a, body.question_id)
+        opts = json.loads(q["options"])
+        ans = conn.execute("SELECT selected_index FROM answers WHERE attempt_id=? AND question_id=?",
+                           (attempt_id, q["id"])).fetchone()
+        question = {"number": q["number"], "text": q["text"], "correct": opts[q["correct_index"]],
+                    "chosen": opts[ans["selected_index"]] if ans else None, "quote": q["source_quote"]}
+    quiz = conn.execute("SELECT stored_path, source_type FROM quizzes WHERE id=?", (a["quiz_id"],)).fetchone()
+    cap_sql = "SELECT COALESCE(SUM(counted), 0) FROM chat_messages WHERE attempt_id=?"
+    with db.tx(conn):  # check + reserve in one write transaction: concurrent requests can't all see room
+        if conn.execute(cap_sql, (attempt_id,)).fetchone()[0] >= s.chat_per_attempt:
+            raise ApiError(429, "RATE_LIMITED", "No more questions for this attempt.",
+                           {"limit": "chat_attempt", "reply": lines["limit"]})
+        row_id = conn.execute("INSERT INTO chat_messages (attempt_id, reply, kind, created_at, counted) "
+                              "VALUES (?, '', 'pending', ?, 1)", (attempt_id, db.now())).lastrowid
+    try:
+        st.limiter.hit_many((f"chat:{client_ip(request)}", *s.chat_rate, "chat"),
+                            ("chat_all", *s.chat_global_rate, "chat_global"))
+    except BaseException:  # refused before any AI call: give the slot back
+        conn.execute("DELETE FROM chat_messages WHERE id=?", (row_id,))
+        raise
+    unavailable = {"reply": lines["unavailable"], "kind": "unavailable", "sources": []}
+    try:
+        try:
+            out = ai.chat_reply(a["quiz_id"], a["quizmaster_id"], quiz["stored_path"], quiz["source_type"],
+                                message, question)
+            counted = int(out["kind"] == "answer" or bool(out.get("paid", False)))
+        except ai.BudgetExhausted:  # refused before any call was made
+            out, counted = unavailable, 0
+        except ai.QuizGenerationError:  # the provider may have billed it (or the reply was rejected): counts
+            out, counted = unavailable, 1
+        except OSError:  # file gone
+            out, counted = unavailable, 0
+    except BaseException:
+        conn.execute("UPDATE chat_messages SET reply=?, kind='unavailable', counted=0 WHERE id=?",
+                     (lines["unavailable"], row_id))
+        raise
+    with db.tx(conn):
+        conn.execute("UPDATE chat_messages SET reply=?, kind=?, counted=? WHERE id=?",
+                     (out["reply"], out["kind"], counted, row_id))
+        used = conn.execute(cap_sql, (attempt_id,)).fetchone()[0]
+    return {**{k: v for k, v in out.items() if k != "paid"}, "reply_id": row_id,
+            "remaining": max(0, s.chat_per_attempt - used)}
 
 
 @api.post("/notifications/query", response_model=NotificationsOut)
@@ -1378,7 +1470,7 @@ async def lifespan(app: FastAPI):
             log.exception("app.ai init failed; generation disabled")
             worker.ai = None
     app.state.gen = worker.Generator(s.db_path, s.max_concurrent_generations, s.generation_queue_max,
-                                     s.generations_per_ip)
+                                     s.generations_per_ip, lambda: app.state.limiter.refund("ai_jobs"))
     yield
     app.state.gen.shutdown()
 
