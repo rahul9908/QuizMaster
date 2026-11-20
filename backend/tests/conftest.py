@@ -116,6 +116,20 @@ def make_fake_ai():
     )
 
 
+
+# The container gets the user's .env (keys, budgets, limits). Tests must not depend on it.
+_APP_ENV = ("OPENROUTER_", "XAI_", "AI_", "UPLOAD_", "PLAYER_", "ATTEMPT_", "REGENERATIONS_", "RETRY_", "NOTIFICATIONS_",
+            "SPEECH_", "CHAT_", "MAX_", "GENERATION", "HINTS_", "MIN_DOC_", "PERSONA_", "ALLOWED_", "TEXT_FALLBACK", "TTS_")
+
+
+@pytest.fixture(autouse=True)
+def _clean_app_env(monkeypatch):
+    import os
+    for k in list(os.environ):
+        if k.startswith(_APP_ENV):
+            monkeypatch.delenv(k, raising=False)
+
+
 @pytest.fixture
 def fake_ai(monkeypatch):
     fake = make_fake_ai()

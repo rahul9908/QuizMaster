@@ -19,6 +19,8 @@ _TRANS = str.maketrans({
     "“": '"', "”": '"', "„": '"', "‟": '"',
     "‐": "-", "‑": "-", "‒": "-", "–": "-", "—": "-", "−": "-",
     "­": None,  # soft hyphen
+    # zero-width and invisible characters: they can hide words from filters and break quote matching
+    "\u200b": None, "\u200c": None, "\u200d": None, "\u2060": None, "\ufeff": None, "\u180e": None,
 })
 
 

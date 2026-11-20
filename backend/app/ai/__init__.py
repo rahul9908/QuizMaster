@@ -42,7 +42,7 @@ def costs_summary() -> dict:
 
 def budget_scope(provider: str = "openrouter") -> str:
     """'daily' when today's share of the budget (AI_DAILY_BUDGET_SHARE) is what blocks new work."""
-    return budget.scope(provider)
+    return budget.scope(provider, quiz_worst_case(fetch=False) if provider == "openrouter" else 0.0)
 
 
 def voice_available() -> bool:

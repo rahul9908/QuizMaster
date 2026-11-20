@@ -151,3 +151,10 @@ def test_daily_share_caps_spend_per_day(monkeypatch):
     assert orr["daily_limit_usd"] == 0.25 and orr["spent_today_usd"] == 0.2 and orr["remaining_usd"] == 0.05
     monkeypatch.setenv("AI_DAILY_BUDGET_SHARE", "1")  # off: the total budget is the only limit again
     assert budget.can_afford("openrouter", 0.5) and ai.budget_scope() == "total"
+
+
+def test_tiny_total_budget_is_not_called_a_daily_limit(monkeypatch):
+    """When even the whole budget can't pay for the next quiz, the message must not say "try again tomorrow"."""
+    monkeypatch.setenv("OPENROUTER_BUDGET_USD", "0.0001")
+    monkeypatch.setenv("AI_DAILY_BUDGET_SHARE", "0.25")
+    assert ai.budget_scope() == "total"

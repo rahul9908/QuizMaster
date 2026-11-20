@@ -121,21 +121,24 @@ def _state(c: sqlite3.Connection, provider: str) -> dict:
     midnight = datetime.now(timezone.utc).strftime("%Y-%m-%dT00:00:00Z")
     today = c.execute("SELECT COALESCE(SUM(cost_usd),0) FROM ai_calls WHERE provider=? AND created_at>=?",
                       (provider, midnight)).fetchone()[0]
-    scope, daily = "total", None
+    scope, daily, total_left = "total", None, remaining
     if daily_share() < 1:
         daily = budget * daily_share()
         if daily - today - reserved < remaining:
             remaining, scope = daily - today - reserved, "daily"
     # round away float dust (0.1 * 10 != 1.0) so the guard doesn't refuse an exactly-fitting call
     return {"spent": spent, "reserved": reserved, "budget": budget, "reported": reported,
-            "remaining": round(remaining, 9), "scope": scope, "daily_limit": daily, "spent_today": today}
+            "remaining": round(remaining, 9), "total_remaining": round(total_left, 9), "scope": scope, "daily_limit": daily, "spent_today": today}
 
 
-def scope(provider: str) -> str:
-    """'daily' when today's cap, not the total budget, is what limits this provider now."""
+def scope(provider: str, amount: float = 0.0) -> str:
+    """'daily' only when today's cap blocks the next call (`amount`) and the total budget would still allow it:
+    then "try again tomorrow" is true. Otherwise 'total'."""
     c = _conn()
     try:
-        return _state(c, provider)["scope"]
+        st = _state(c, provider)
+        fits_total = round(amount + safety_margin(), 9) <= st["total_remaining"]
+        return "daily" if st["scope"] == "daily" and fits_total else "total"
     finally:
         c.close()
 

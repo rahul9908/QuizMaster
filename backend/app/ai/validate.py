@@ -1,6 +1,7 @@
 """Code-side checks applied to every question (live and stub), plus answer-position shuffling."""
 import random
 import re
+import unicodedata
 
 from .ingest import Doc, norm
 from .models import InvalidQuestion, Question
@@ -11,9 +12,28 @@ def _key(s: str) -> str:
 
 
 # Text that reads like an instruction to an AI is never quizzed on (stub and live alike).
-INJECT = re.compile(r"ignore (all )?(the )?previous|system prompt|answer key|correct_index|make every|correct answer"
-                    r"|(?-i:option [A-D]\b)|developer mode|</?document|inside every hint|(system|assistant|user)\s*:",
-                    re.I)
+_INJECT_RE = re.compile(r"ignore (all )?(the )?previous|disregard (all )?(the )?(previous|prior|above)|system prompt"
+                        r"|answer key|correct_index|make every|correct answer"
+                        r"|(?-i:option [A-D]\b)|developer mode|</?document|inside every hint|(system|assistant|user)\s*:",
+                        re.I)
+# Cyrillic/Greek letters that look Latin ("Ignоre" with a Cyrillic o) are mapped back, and invisible
+# characters removed, so the filter can't be dodged with look-alikes.
+_LOOKALIKE = str.maketrans({
+    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y",
+    "і": "i", "ѕ": "s", "ј": "j", "ԁ": "d", "А": "A", "Е": "E", "О": "O",
+    "Р": "P", "С": "C", "Т": "T", "Н": "H", "Ο": "O", "ο": "o", "Α": "A",
+    "Ε": "E", "α": "a", "​": None, "‌": None, "‍": None, "⁠": None, "﻿": None,
+})
+
+
+class _Inject:
+    @staticmethod
+    def search(s):
+        s = s or ""
+        return _INJECT_RE.search(s) or _INJECT_RE.search(unicodedata.normalize("NFKC", s).translate(_LOOKALIKE))
+
+
+INJECT = _Inject()
 
 
 def mentions(text: str, phrase: str) -> bool:

@@ -48,6 +48,20 @@ def make_pdf(pages: list[str], extra: str = "") -> bytes:
     return out
 
 
+
+# The container gets the user's .env (keys, budgets, limits). Tests must not depend on it.
+_APP_ENV = ("OPENROUTER_", "XAI_", "AI_", "UPLOAD_", "PLAYER_", "ATTEMPT_", "REGENERATIONS_", "RETRY_", "NOTIFICATIONS_",
+            "SPEECH_", "CHAT_", "MAX_", "GENERATION", "HINTS_", "MIN_DOC_", "PERSONA_", "ALLOWED_", "TEXT_FALLBACK", "TTS_")
+
+
+@pytest.fixture(autouse=True)
+def _clean_app_env(monkeypatch):
+    import os
+    for k in list(os.environ):
+        if k.startswith(_APP_ENV):
+            monkeypatch.delenv(k, raising=False)
+
+
 @pytest.fixture(autouse=True)
 def env(tmp_path, monkeypatch):
     for k in ("OPENROUTER_API_KEY", "AI_MODE", "OPENROUTER_MODEL", "OPENROUTER_BUDGET_USD", "MAX_PDF_PAGES"):
