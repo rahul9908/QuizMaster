@@ -20,7 +20,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, StrictInt
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -259,6 +259,7 @@ class HealthOut(BaseModel):
     status: str
     ai_mode: str
     generation_available: bool
+    voice_available: bool = False
 
 
 class Quizmaster(BaseModel):
@@ -367,6 +368,12 @@ class NotificationOut(BaseModel):
 class NotificationsOut(BaseModel):
     notifications: list[NotificationOut]
     latest_id: int
+
+
+class SpeechIn(BaseModel):
+    persona_id: str = Field(max_length=40)
+    text: str = Field(min_length=1, max_length=400)
+    mood: Optional[str] = Field(default=None, pattern="^(happy|sad|neutral)$")
 
 
 class SettingsIn(BaseModel):
@@ -545,8 +552,10 @@ EditKey = Header(default=None, alias="X-Edit-Key")
 def health():
     ai = worker.ai
     if ai is None:
-        return {"status": "ok", "ai_mode": "stub", "generation_available": False}
-    return {"status": "ok", "ai_mode": ai.ai_mode(), "generation_available": bool(ai.generation_available())}
+        return {"status": "ok", "ai_mode": "stub", "generation_available": False, "voice_available": False}
+    voice = bool(getattr(ai, "voice_available", lambda: False)())
+    return {"status": "ok", "ai_mode": ai.ai_mode(), "generation_available": bool(ai.generation_available()),
+            "voice_available": voice}
 
 
 @api.get("/quizmasters", response_model=QuizmastersOut)
@@ -1118,6 +1127,31 @@ def request_retry(quiz_id: str, body: PlayerIn, request: Request, conn=Depends(g
         if not already:
             db.notify(conn, quiz_id, "retry_requested", name, {"username": name})
     return JSONResponse({"requested": True, "already": bool(already)}, status_code=200 if already else 201)
+
+
+@api.post("/quizzes/{quiz_id}/speech")
+def quizmaster_speech(quiz_id: str, body: SpeechIn, request: Request, conn=Depends(get_db)):
+    """MP3 of one quizmaster line. Only this quiz's own persona lines can be spoken (they never
+    contain answers), so the endpoint can't be used to synthesize arbitrary text on our budget.
+    204 = no voice right now (no key, budget used up, provider down); the UI just stays silent."""
+    st = request.app.state
+    st.limiter.hit(f"speech:{client_ip(request)}", *st.settings.speech_rate, "speech")
+    ai = worker.ai
+    if conn.execute("SELECT 1 FROM quizzes WHERE id=?", (quiz_id,)).fetchone() is None:
+        raise ApiError(404, "QUIZ_NOT_FOUND", "Quiz not found.")
+    lines = persona_lines(conn, quiz_id, body.persona_id)
+    allowed = {lines["intro"], *lines["correct_reactions"], *lines["incorrect_reactions"], *lines["verdicts"].values()}
+    text = body.text.strip()
+    if not text or text not in allowed:
+        raise ApiError(422, "VALIDATION_ERROR", "Only this quizmaster's own lines can be spoken.",
+                       {"fields": [{"field": "text", "issue": "not a quizmaster line for this quiz"}]})
+    if ai is None or not hasattr(ai, "speak"):
+        return Response(status_code=204)
+    try:
+        audio = ai.speak(quiz_id, body.persona_id, text, body.mood or "")
+    except ai.VoiceUnavailable:
+        return Response(status_code=204)
+    return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @api.post("/notifications/query", response_model=NotificationsOut)

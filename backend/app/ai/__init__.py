@@ -1,14 +1,15 @@
 """Public interface of the AI pipeline (backend codes against this only)."""
 import threading
 
-from . import budget, llm
+from . import budget, llm, tts
+from .tts import VoiceUnavailable
 from .generate import ai_mode, generate_quiz, quiz_worst_case, regenerate_question, validate_edit
 from .models import BudgetExhausted, InvalidQuestion, GeneratedQuiz, PersonaLines, Question, QuizGenerationError
 from .persona import DEFAULT_PERSONA, PERSONAS
 
 __all__ = ["init", "ai_mode", "generation_available", "PERSONAS", "DEFAULT_PERSONA", "generate_quiz", "regenerate_question", "validate_edit", "InvalidQuestion",
            "QuizGenerationError", "BudgetExhausted", "quiz_cost", "costs_summary",
-           "GeneratedQuiz", "Question", "PersonaLines"]
+           "GeneratedQuiz", "Question", "PersonaLines", "speak", "voice_available", "VoiceUnavailable"]
 
 
 def init(db_path: str) -> None:
@@ -29,3 +30,13 @@ def quiz_cost(quiz_id: str) -> dict:
 
 def costs_summary() -> dict:
     return budget.costs_summary(ai_mode(), {"openrouter": quiz_worst_case(fetch=False), "xai": 0.0})
+
+
+def voice_available() -> bool:
+    """True when an xAI key is set and the voice budget can cover a line."""
+    return tts.available()
+
+
+def speak(quiz_id: str, persona: str, text: str, mood: str = "") -> bytes:
+    """MP3 for one quizmaster line (cached). Raises VoiceUnavailable instead of failing play."""
+    return tts.speak(quiz_id, persona, text, mood)

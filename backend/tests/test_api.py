@@ -28,7 +28,8 @@ def assert_no_secrets(resp):
 # ------------------------------------------------------------ basics
 
 def test_health_stub(client):
-    assert client.get("/api/health").json() == {"status": "ok", "ai_mode": "stub", "generation_available": True}
+    assert client.get("/api/health").json() == {"status": "ok", "ai_mode": "stub", "generation_available": True,
+                                                 "voice_available": False}
 
 
 def test_health_without_ai_module(client, monkeypatch):

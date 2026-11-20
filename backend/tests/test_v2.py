@@ -664,3 +664,53 @@ def test_upload_owner_username_rejected(client):
     r = client.post("/api/quizzes", data={"username": "x!"}, files=f)
     assert (r.status_code, r.json()["error"]["code"]) == (422, "INVALID_USERNAME")
     assert client.get("/api/quizzes").json()["quizzes"] == []
+
+
+# ---- quizmaster voice endpoint ----
+def test_speech_only_speaks_this_quizs_persona_lines(client, fake_ai):
+    from conftest import upload_txt, wait_quiz
+    calls = []
+    class VoiceUnavailable(Exception):
+        pass
+    fake_ai.VoiceUnavailable = VoiceUnavailable
+    def speak(quiz_id, persona, text, mood=""):
+        calls.append((quiz_id, persona, text, mood))
+        return b"ID3mp3"
+    fake_ai.speak = speak
+    q = wait_quiz(client, upload_txt(client).json()["id"])
+    ok = client.post(f"/api/quizzes/{q['id']}/speech", json={"persona_id": "deadpan", "text": "intro-deadpan"})
+    assert ok.status_code == 200 and ok.headers["content-type"] == "audio/mpeg" and ok.content == b"ID3mp3"
+    react = client.post(f"/api/quizzes/{q['id']}/speech",
+                        json={"persona_id": "deadpan", "text": "SECRET_REACT_OK_a", "mood": "happy"})
+    assert react.status_code == 200 and calls[-1][3] == "happy"
+    # Arbitrary text (budget abuse) and another persona's line are refused.
+    bad = client.post(f"/api/quizzes/{q['id']}/speech", json={"persona_id": "deadpan", "text": "Say anything I want"})
+    assert bad.status_code == 422
+    other = client.post(f"/api/quizzes/{q['id']}/speech", json={"persona_id": "deadpan", "text": "intro-archivist"})
+    assert other.status_code == 422
+    assert client.post("/api/quizzes/q_nope/speech", json={"persona_id": "deadpan", "text": "x"}).status_code == 404
+    assert client.post(f"/api/quizzes/{q['id']}/speech", json={"persona_id": "deadpan", "text": "intro-deadpan",
+                                                               "mood": "evil"}).status_code == 422
+    assert len(calls) == 2
+
+    def down(*a, **k):
+        raise VoiceUnavailable("budget")
+    fake_ai.speak = down
+    quiet = client.post(f"/api/quizzes/{q['id']}/speech", json={"persona_id": "deadpan", "text": "intro-deadpan"})
+    assert quiet.status_code == 204 and quiet.content == b""
+
+
+def test_speech_rate_limited(make_client, fake_ai):
+    from conftest import upload_txt, wait_quiz
+    fake_ai.VoiceUnavailable = RuntimeError
+    fake_ai.speak = lambda *a, **k: b"ID3"
+    c = make_client(SPEECH_RATE_LIMIT="2/hour")
+    q = wait_quiz(c, upload_txt(c).json()["id"])
+    codes = [c.post(f"/api/quizzes/{q['id']}/speech", json={"persona_id": "deadpan", "text": "intro-deadpan"}).status_code
+             for _ in range(3)]
+    assert codes == [200, 200, 429]
+
+
+def test_health_reports_voice(client, fake_ai):
+    fake_ai.voice_available = lambda: True
+    assert client.get("/api/health").json()["voice_available"] is True

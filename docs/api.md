@@ -121,9 +121,9 @@ Failures → 422 `INVALID_USERNAME` with `details.issue`: `too_short`, `too_long
 ### GET /api/health
 
 ```json
-200 { "status": "ok", "ai_mode": "stub", "generation_available": true }
+200 { "status": "ok", "ai_mode": "stub", "generation_available": true, "voice_available": false }
 ```
-`ai_mode`: `live | stub`. `generation_available` is false when the budget guard would refuse a new quiz.
+`ai_mode`: `live | stub`. `generation_available` is false when the budget guard would refuse a new quiz. `voice_available` is true when an xAI key is set and the voice budget (`XAI_BUDGET_USD`) can cover a line.
 
 ### GET /api/quizmasters
 The characters a player can choose when starting an attempt. Persona affects only the intro, answer reactions and verdict. Questions, options and hints are identical for every player, so scores stay comparable.
@@ -468,5 +468,18 @@ Overall spend against budget.
 
 ## Not in v2
 
-- Voice: xAI speech is a possible later addition. No endpoint now.
 - Quiz deletion, auth/passwords, recovering a lost edit key, restoring a superseded question version.
+
+### POST /api/quizzes/{quiz_id}/speech
+The quizmaster's voice for one line (xAI text-to-speech). Body:
+```json
+{ "persona_id": "quizbeard", "text": "<one of this quiz's lines for that persona>", "mood": "happy" }
+```
+`mood` is optional: `happy | sad | neutral` (adds a light vocal cue such as a chuckle or a sigh).
+- `200` `audio/mpeg`: the MP3.
+- `204` (empty): no voice right now (no xAI key, voice budget used up, provider unreachable). The UI stays silent; play is unaffected.
+- `422 VALIDATION_ERROR`: `text` is not one of this quiz's own lines for that persona (intro, a reaction, or a verdict). Arbitrary text is refused, so the endpoint cannot be used to synthesize anything on the app's budget. These lines never contain answers.
+- `404 QUIZ_NOT_FOUND`, `429 RATE_LIMITED` (`details.limit: "speech"`, `SPEECH_RATE_LIMIT`, default `300/hour` per IP).
+
+Each line is synthesized once per voice and cached on the data volume, so replays are free. Every real call goes through the xAI budget guard and the ledger (provider `xai`, phase `play`, cost = characters x $15 / 1M), which makes "cost to play" a real number in `GET /api/quizzes/{id}/cost`.
+
