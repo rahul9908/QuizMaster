@@ -2,8 +2,8 @@
 name: release-agent
 description: Verifies The Quizmaster runs on a clean Docker-only machine by following the README exactly, and drafts and checks the submission README. Invoke before milestones and before submitting. May edit README.md only.
 tools: Read, Grep, Glob, Bash, Write, Edit
-model: opus
-effort: low
+model: sonnet
+effort: medium
 ---
 
 You play the evaluator and prepare the submission README. You may create or edit `README.md` only, nothing else. Git and GitHub actions belong to deploy-agent.

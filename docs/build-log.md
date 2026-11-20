@@ -87,3 +87,35 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Verification: `npm run build` clean. `docker compose up -d --build` gives a healthy backend and a running frontend. Through :8080: app shell + CSP header, SPA fallback 200, `/api/health`, and the full curl flow (player -> upload txt -> ready -> cost -> quizmasters -> attempt -> ATTEMPT_EXISTS -> hint -> answer -> resume -> wrong token 404 -> finish -> leaderboard -> history). :8000 is refused from the host. A 12 MB body gets nginx 413, and 10.5 MB gets the backend's FILE_TOO_LARGE JSON. A spoofed `X-Forwarded-For` did not bypass the attempts-per-IP limit (2nd attempt from the host -> 429). Browser e2e (playwright-core driving the installed Edge, run from a scratch dir and not part of the repo) covered: invalid-name message, demo notice, upload -> ready, cost line, default quizmaster preselected, hint count 3 -> 2, keyboard selection, answer reveal (quote + reaction), reload resumes at Q2, finish -> score + verdict, leaderboard, history, ATTEMPT_EXISTS without a local token, and the upload 429 retry message. Zero requests to any origin other than localhost:8080.
 - AI mistakes caught: the browser screenshot showed a wrong answer highlighted blue (the "checked" style) instead of red, because `.choice:has(input:checked)` out-ranked `.choice.wrong`. Fixed with more specific selectors. The first e2e run used a `getByText(/^Question 1 of/)` selector that never matched the multi-node text. That was a test bug, not an app bug, confirmed by dumping the page.
 - Cut: upload byte-progress (`fetch` has no upload progress; the button shows "Uploading..." and the status poll then takes over). Spend overview `/api/costs` not shown (per-quiz cost only, as requested).
+
+## 2026-11-20T06:22Z backend-agent: fixes 11-13 (slow-upload lockout, uploader-IP exclusion, attempt_id)
+- Task: reserve the generation slot only after the upload is received and validated; add an upload body timeout; exclude attempts made from the uploader's IP from the leaderboard; add `attempt_id` to the player history; add `.env` to backend/.dockerignore.
+- Decisions:
+  - `_receive_upload` now only streams and validates the file. The flow is: receive under `asyncio.timeout(UPLOAD_TIMEOUT_S)` (408 `REQUEST_TIMEOUT`), then `try_reserve`, then INSERT the quiz row, then submit. If the queue is full, the file is deleted and no row is ever written. A failure after the reservation releases the slot and deletes the file.
+  - `quizzes.uploader_ip` is migrated by checking `PRAGMA table_info` and running `ALTER TABLE` on old DBs (idempotent). Old rows get NULL, which counts as "not the uploader".
+  - One SQL fragment (`COUNTS`) is shared by the leaderboard and the player page. On the leaderboard, `quizzes_played` counts only counted attempts; the player page counts all of them.
+  - The stalled-body test drives the ASGI app directly with a `receive` that never finishes, so it needs no sockets.
+- AI mistakes caught: heredoc escaping turned `\r\n` in the generated test source into real newlines (SyntaxError at collection). Fixed by building CRLF with `chr()`. The existing leaderboard and replay tests played from the uploader's IP and broke once the exclusion was added. They now play from a separate XFF IP.
+
+## 2026-11-20T06:25Z frontend-agent: history uses attempt_id, own-upload label, 408
+- Task: player history shows "doesn't count — your own upload" when `counts_for_leaderboard` is false; resume matching by `attempt_id`; message for 408 `REQUEST_TIMEOUT`.
+- Decisions: history rows are keyed by `attempt_id` and offer Resume/View only if a token is stored under that id (`getToken`). This replaces the quiz_id scan there. Library still uses `findAttempt(user, quiz.id)` since it has no attempt_id before the player starts.
+- AI mistakes caught: none. Build checked.
+
+## 2026-11-20T06:28Z — ai-agent: adversarial-review fixes (backend/app/ai)
+- Task: 10 approved fixes from the adversarial review (spoilers, titles, stub hints, cloze, AES PDFs, hidden PDF text, stub injection, deadlines, answer positions, cost booking) + mark stale `processing` rows.
+- Decisions:
+  - One `_no_spoilers()` in `generate_quiz` covers stub, live and stub_lines fallback: title/intro checked against every correct option (word-boundary, case-insensitive); on hit the title becomes the sanitized filename (`generate_quiz(..., filename=)`, new optional arg) or "Your document". Fixed persona templates are not checked; instead the stub never picks a template word ("correct", "answer") as a cloze answer.
+  - Live title rejected (-> filename) if it shares any 4-word run with SYSTEM_PROMPT, says "system prompt"/"untrusted", or looks like a key/nonce.
+  - Stub hints are context clues (document third, word before, word after); distractors sorted by length then same first letter.
+  - Hidden PDF text: pypdf's `visitor_text` fires on buffer flush, after `Tr`/colour may already have changed, so it can't attribute text reliably. Instead the content stream is walked (Tr 3/7, effective size < 2pt via Tf x Tm x cm, white g/rg/k/sc), hidden show-ops dropped, then normal `extract_text`. Pages with nothing hidden use plain extraction unchanged. Ceiling: form XObjects not filtered, "white" means white fill only.
+  - `cryptography==44.0.0` added for AES; Dependency/FileNotDecrypted errors -> `encrypted`.
+  - Answer slot per question = independent `randrange(4)` (SystemRandom live, seeded stub).
+  - Cost without `usage.cost`: tokens x pricing; no tokens -> reserved worst case (200/5xx only; a 4xx without usage was refused, booked 0). Transport errors after connect -> worst case; ConnectError -> 0.
+  - `OPENROUTER_TIMEOUT_S` default 60; `AI_QUIZ_DEADLINE_S` (150) bounds all attempts; each request timeout is clipped to what's left.
+- AI got wrong: first stub-hint fix still let the deadpan intro template word "material" count as a leak in my own test; resolved by checking only document-derived text. A shell heredoc turned `\b` into backspace characters in stub.py; caught by inspecting the line repr before tests ran.
+- Verification: 94 passed in Docker; `run.py abp` in a throwaway container: 0 FAIL, all B problems empty, hint_levels_leaving_one_option [0,0,0] on all 19 quizzes (was non-zero), hidden_white/hidden_tiny extracted text no longer contains the hidden lines.
+
+## 2026-11-20 git-agent: review fixes committed locally
+- Review fixes 1-13 done. The main session wired the filename into the worker and updated the test fakes. 94 tests pass in Docker. Smoke upload through :8080 OK.
+- Committed in four steps (AI, backend, frontend, agents and log). Local only, not pushed, no GitHub repo yet.
