@@ -170,3 +170,19 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Q1: one `INJECT` regex in validate.py (broadened; `option [A-D]\b` is case-sensitive so "option a" prose passes). Used by stub sentence filter, `check_question` (text, options, quote: covers live, regenerate), and `_title_ok`. Q2: stub `one_unused` raises `no_unused_content`. Q3: `validate_edit(..., others=None)` adds `duplicate_question` (matches text or quote, normalized). Q5: `_no_spoilers` now also falls back to the filename when `_title_ok` fails, so stub and live share one title filter. Q6: stub shuffles per question, RNG seeded from doc hash + question text (deterministic, varied).
 - AI mistake caught: a heredoc turned `\b` in the regex into a backspace char; caught by the new `option B` test failing.
 - Verification: 146 passed in Docker.
+
+## 2026-11-20T08:24Z - ai-agent: fixes L1-L6 (backend/app/ai only)
+- L1 llm.py: ConnectError/ConnectTimeout (never reached provider) now retried with the existing backoff inside the quiz deadline, booked $0. Test updated (3 refusals -> ai_unavailable, 3 ledger rows) plus a recovery test.
+- L2/L5 validate.py: `hint_gives_away` (verbatim, >=60% content-word overlap with the correct option, "is/not/rules out X", "more/less than X" for any option) and a question-text overlap check (>=60% of correct option's content words). Applies to live and stub; hand edits unchanged. Content words use a small EN+RU stoplist; no stemming (ceiling: Russian inflections can slip under 60%).
+- L3/L2/L5 prompts: document-language rule, level-3 hint rule, plausible distractors, no answer in question (both quiz and single-question prompts).
+- L4: AI_REGEN_MAX_TOKENS default 3000 (documented in .env.example); reasoning effort was already "low" in the shared request body.
+- L6: generate_quiz(..., avoid_quotes=[...]) adds an avoid list to the prompt. NOT wired: worker.py (backend-agent) must pass previous questions' source_quote when regen=True.
+- Live check (free nemotron model): clean.txt ready; russian.txt 1 of 3 runs failed too_few_questions (0 passed, free-model flake, not reproduced; direct call passed all 8), other 2 ready with fully Russian questions/options. Suite: 148 passed offline.
+
+## 2026-11-20 - deploy-agent: live-model QA, local commits
+- Live QA on the free model passed the steering, leak, outage and restart checks.
+- Estimated paid cost is about $0.004 per quiz make on anthropic/claude-haiku-5.5 (from token counts).
+- Caught: the user put the API key in the tracked `.env.example`. The main session moved it to `.env` (gitignored) before any commit.
+- Round-4 fixes committed (retry connect errors, stricter hint/question leak checks, document-language output, regen token cap, avoid reused passages).
+- Live smoke: make 50 s, whole regen 70 s.
+- Local commits only; nothing pushed, no GitHub remote.
