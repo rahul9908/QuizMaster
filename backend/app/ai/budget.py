@@ -58,7 +58,7 @@ def init(db_path: str) -> None:
                             + "INSERT INTO ai_calls SELECT * FROM ai_calls_old; DROP TABLE ai_calls_old;")
         c.executescript(_SCHEMA)
         # Reservations left by a crash: the call may have been billed, so book the worst case.
-        # ponytail: assumes one backend process owns the ledger; with several workers, scope by process.
+        # Assumes a single backend process owns the ledger; with several workers, reservations must be scoped per process.
         c.execute("BEGIN IMMEDIATE")
         c.execute("""INSERT INTO ai_calls(provider,quiz_id,phase,model,cost_usd,cost_source,status,created_at)
                      SELECT provider,quiz_id,phase,model,amount_usd,'reserved_estimate','interrupted',created_at
@@ -81,7 +81,7 @@ def safety_margin() -> float:
 def daily_share() -> float:
     """Optional share of each provider's budget that may be spent per UTC day (AI_DAILY_BUDGET_SHARE).
     Off by default (1): the only limit is the budget the user set. 0 = no spending; junk or negative =
-    0.25 with a warning (the user asked for a cap, so don't silently drop it)."""
+    0.25 with a warning (a cap was explicitly requested, so it is never silently dropped)."""
     raw = os.environ.get("AI_DAILY_BUDGET_SHARE", "").strip() or "1"
     try:
         share = float(raw)

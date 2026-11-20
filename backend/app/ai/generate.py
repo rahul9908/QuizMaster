@@ -269,7 +269,7 @@ def _persona(raw, answers: list[str]) -> PersonaLines | None:
                         verdicts={"high": hi, "mid": mid, "low": lo})
 
 
-# ---------------------------------------------------------------- v2: single-question edits
+# ---------------------------------------------------------------- single-question edits
 
 def validate_edit(file_path: str, source_type: str, question: dict, others: list[dict] | None = None) -> Question:
     """Validate a hand edit {text, options[4], correct_index, hints[3], source_quote}. Raises

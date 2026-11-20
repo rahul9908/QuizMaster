@@ -3,7 +3,7 @@ import { api, findAttempt, getEditKey, regenErrorText, saveAttempt, saveEditKey 
 import { Err, NotFound } from './App.jsx';
 import Ico from './icons.jsx';
 import { Character } from './Quizmaster.jsx';
-import { Btn, Menu, Owner, Skel, Tip, Working, toast } from './ui.jsx';
+import { Btn, LiveDot, Menu, Owner, Skel, Tip, Working, toast, useLive } from './ui.jsx';
 
 export default function Library({ user, health, onPlay, onEdit, onBoard }) {
   const [quizzes, setQuizzes] = useState(null);
@@ -19,21 +19,13 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
       setQuizzes(d.quizzes);
       setErr(null);
     } catch (e) {
-      setErr(e);
+      setQuizzes((old) => { if (!old) setErr(e); return old; }); // a failed refresh keeps the last list
     }
   }
 
-  useEffect(() => {
-    load();
-  }, []);
-
-  // Poll every 2 s while anything is still processing (one list request covers all of them).
+  // Live library: quizzes uploaded by anyone appear within seconds; every 2 s while one is being made.
   const anyProcessing = quizzes?.some((q) => q.status === 'processing' || q.regenerating);
-  useEffect(() => {
-    if (!anyProcessing) return;
-    const t = setInterval(load, 2000);
-    return () => clearInterval(t);
-  }, [anyProcessing]);
+  useLive(load, anyProcessing ? 2000 : 10000, [anyProcessing]);
 
   useEffect(() => {
     if (!fresh) return;
@@ -58,7 +50,7 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
       <HowItWorks />
       <section>
         <div className="headrow">
-          <h2>Library</h2>
+          <h2>Library <LiveDot /></h2>
           <div className="segmented" role="group" aria-label="Show quizzes">
             {[['all', 'All'], ['mine', 'My quizzes'], ['shared', 'Shared']].map(([v, label]) => (
               <button key={v} type="button" aria-pressed={filter === v} className={filter === v ? 'on' : ''} onClick={() => pickFilter(v)}>{label}</button>

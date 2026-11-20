@@ -1,6 +1,6 @@
 """Background quiz generation: bounded concurrency + bounded queue.
 
-`ai` is the app.ai module (owned by ai-agent), or None if it can't be imported.
+`ai` is the app.ai module, or None if it can't be imported.
 Everything reads `worker.ai` at call time so tests can swap in a fake.
 """
 import hashlib

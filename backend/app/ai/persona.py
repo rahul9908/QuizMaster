@@ -1,4 +1,4 @@
-"""The three quizmasters (user-approved). Personas shape tone only: they never touch
+"""The three quizmasters. Personas shape tone only: they never touch
 questions, options or hints, and their lines never mention an answer."""
 import os
 

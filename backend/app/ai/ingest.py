@@ -136,8 +136,8 @@ def _white(op: bytes, vals: list) -> bool:
 def _page_text(page) -> str:
     """extract_text(), but without invisible text (render mode 3/7, < ~2pt, white fill), which
     documents use to smuggle content the reader never sees. Pages with no hidden text use the
-    plain extraction unchanged. ponytail: white = white fill, not "same colour as background";
-    text in form XObjects is not filtered."""
+    plain extraction unchanged. Known limits: "white" means a white fill, not "the same colour as the
+    background", and text inside form XObjects is not filtered."""
     contents = page.get_contents()
     if contents is None:
         return page.extract_text() or ""

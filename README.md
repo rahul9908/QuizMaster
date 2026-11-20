@@ -6,23 +6,35 @@ Three original quizmasters, drawn in SVG and animated with CSS: **The Archivist*
 
 ## Run it
 
-You need Docker (with Docker Compose v2). Nothing else.
+You need **Docker** (Docker Desktop on macOS and Windows, or Docker Engine with the Compose plugin on Linux; Compose v2.24 or newer). Nothing else: no Python, Node or database to install. It runs on Windows, macOS (Intel and Apple Silicon) and Linux.
+
+**One command:**
+
+| System | Command |
+|---|---|
+| macOS / Linux | `./start.sh` |
+| Windows | double-click `start.cmd` (or run `.\start.ps1` in PowerShell) |
+
+The script checks that Docker is running, creates `.env` from `.env.example` if it is missing, builds and starts the app, waits until it is healthy, and opens **http://localhost:8080**. The first build takes a few minutes; later starts take seconds. The same script also takes `stop` (keeps your data), `reset` (deletes all data), `logs` and `test`.
+
+**Or by hand**, on any system:
 
 ```bash
-git clone <this repo> quizmaster && cd quizmaster
+git clone https://github.com/rahul9908/QuizMaster.git && cd QuizMaster
 cp .env.example .env        # optional: add your keys here (see below)
 docker compose up --build
 ```
 
-Open **http://localhost:8080**. First start takes a few minutes to build.
+**Keys and limits** (all in `.env`):
 
 - **No keys:** it runs in demo mode. Quizzes are built from the document by simple rules instead of the AI, so you can try every screen.
-- **OpenRouter key** (`OPENROUTER_API_KEY` in `.env`): the AI writes the quizzes and answers chat questions.
-- **xAI key** (`XAI_API_KEY`, and set `XAI_BUDGET_USD`, e.g. `0.50`): the quizmasters get real voices.
-- Set your spending caps in `.env`: `OPENROUTER_BUDGET_USD` and `XAI_BUDGET_USD`, a little **below** your keys' real limits. The app stops before it reaches them.
-- Data (SQLite and uploads) lives in the Docker volume `quizmaster-data`; `docker compose down` keeps it, `docker compose down -v` deletes it.
+- **OpenRouter key** (`OPENROUTER_API_KEY`): the AI writes the quizzes and answers chat questions.
+- **xAI key** (`XAI_API_KEY`, and set `XAI_BUDGET_USD`, e.g. `1`): the quizmasters get real voices. Without it they use the browser's built-in voice.
+- **Spending caps:** `OPENROUTER_BUDGET_USD` and `XAI_BUDGET_USD`, a little **below** your keys' real limits. The app stops spending before it reaches them.
+- **Port:** if 8080 is taken, set `PORT=9000` (or any free port) in `.env`.
+- **Data** (SQLite database and uploads) lives in the Docker volume `quizmaster-data`. `stop` / `docker compose down` keeps it; `reset` / `docker compose down -v` deletes it.
 
-Run the tests (inside Docker, no keys needed):
+**Run the tests** (inside Docker, no keys needed): `./start.sh test` (or `.\start.ps1 test`), or by hand:
 
 ```bash
 docker compose build backend

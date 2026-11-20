@@ -126,7 +126,7 @@ export function errorText(err) {
 export const saveEditKey = (quizId, key) => localStorage.setItem('qm_editkey:' + quizId, key);
 export const getEditKey = (quizId) => localStorage.getItem('qm_editkey:' + quizId);
 
-// ponytail: localStorage keeps no upload time, so "newest 50" is just the last 50 found.
+// localStorage records no upload time, so "newest 50" means the last 50 entries found.
 export function ownedQuizKeys() {
   const out = [];
   for (let i = 0; i < localStorage.length; i++) {

@@ -59,7 +59,8 @@ def too_large(max_mb: float) -> ApiError:
 
 class RateLimiter:
     """In-memory sliding window per key.
-    ponytail: per-process memory, resets on restart; move to the DB if we ever run >1 worker."""
+    Held in process memory and reset on restart: move it to a shared store (Redis or the database)
+    before running more than one worker."""
 
     def __init__(self):
         self.hits = defaultdict(deque)
@@ -678,8 +679,8 @@ def first_per_quiz(rows) -> dict:
 
 
 def totals(rows) -> dict:
-    """player_id -> overall figures. ponytail: computed in Python over all attempts; fine at this
-    scale, move to SQL window functions if attempts reach the hundreds of thousands."""
+    """player_id -> overall figures. Computed in Python over all attempts, which is adequate at this
+    scale; move to SQL window functions if attempts reach the hundreds of thousands."""
     out = {}
     for (pid, _), r in first_per_quiz(rows).items():
         t = out.setdefault(pid, {"username": r["username"], "total_correct": 0, "quizzes_played": 0, "attempts": 0})

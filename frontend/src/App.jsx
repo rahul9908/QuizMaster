@@ -7,7 +7,7 @@ import Bell from './Bell.jsx';
 import QuizChat from './Chat.jsx';
 import { QuizPage } from './Library.jsx';
 import Ico, { BrandMark } from './icons.jsx';
-import { Btn, ScreenGlow, Skel, Tip, ToastHost } from './ui.jsx';
+import { Btn, ScreenGlow, Skel, Tip, ToastHost, useLive, LiveDot } from './ui.jsx';
 import { QuizmasterStage, useVoice, verdictMood } from './Quizmaster.jsx';
 
 const USER_KEY = 'qm_username';
@@ -218,20 +218,17 @@ function Leaderboard({ user, quizId, onSelect }) {
   const [qErr, setQErr] = useState(null);
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
-  useEffect(() => {
-    api('/quizzes').then((d) => setQuizzes(d.quizzes.filter((q) => q.status === 'ready')), setQErr);
-  }, []);
-  useEffect(() => {
-    setData(null);
-    setErr(null);
-    api(quizId ? `/quizzes/${encodeURIComponent(quizId)}/leaderboard?limit=50` : '/leaderboard?limit=50').then(setData, setErr);
-  }, [quizId]);
+  useLive(() => api('/quizzes').then((d) => setQuizzes(d.quizzes.filter((q) => q.status === 'ready')), setQErr), 30000);
+  useEffect(() => { setData(null); setErr(null); }, [quizId]);
+  // Live: everyone's new scores appear within a few seconds, without a reload.
+  useLive(() => api(quizId ? `/quizzes/${encodeURIComponent(quizId)}/leaderboard?limit=100` : '/leaderboard?limit=100')
+    .then((d) => { setData(d); setErr(null); }, (e) => setData((old) => { if (!old) setErr(e); return old; })), 8000, [quizId]);
   const label = (q) =>
     quizzes.filter((o) => o.title === q.title).length > 1 ? `${q.title} (${new Date(q.created_at).toLocaleString()})` : q.title;
   const known = !quizId || quizzes.some((q) => q.id === quizId);
   return (
     <section>
-      <h2>Leaderboard</h2>
+      <h2>Leaderboard <LiveDot /></h2>
       <select id="board" aria-label="Leaderboard" value={quizId} onChange={(e) => onSelect(e.target.value)}>
         <option value="">Overall (all quizzes)</option>
         {quizzes.map((q) => <option key={q.id} value={q.id}>{label(q)}</option>)}
@@ -323,12 +320,11 @@ function History({ user, onPlay, onBoard }) {
 function QuizBoard({ quizId, mine }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
-  useEffect(() => {
-    api(`/quizzes/${quizId}/leaderboard?limit=50`).then(setData, setErr);
-  }, [quizId]);
+  useLive(() => api(`/quizzes/${quizId}/leaderboard?limit=100`)
+    .then((d) => { setData(d); setErr(null); }, (e) => setData((old) => { if (!old) setErr(e); return old; })), 8000, [quizId]);
   return (
     <section>
-      <h3>This quiz</h3>
+      <h3>This quiz <LiveDot /></h3>
       <Err error={err} />
       {!data && !err && <Skel rows={3} label="Loading leaderboard" />}
       {data && data.entries.length === 0 && <p className="meta">No attempts yet.</p>}
@@ -342,9 +338,9 @@ function RankLine({ entries, mine }) {
   const n = entries.filter((e) => e.counts_for_leaderboard).length;
   let t;
   if (!row) t = / \(\d+\)$/.test(mine || '') ? 'Practice attempt: only your first attempt is ranked.'
-    : entries.length >= 50 ? 'Your attempt is not in the top 50 shown.' : '';
+    : entries.length >= 100 ? 'Your attempt is not in the top 100 shown.' : '';
   else if (!row.counts_for_leaderboard) t = 'Your own quiz: not ranked';
-  else t = `Your rank: #${row.rank} of ${n}${entries.length >= 50 ? '+' : ''}`;
+  else t = `Your rank: #${row.rank} of ${n}${entries.length >= 100 ? '+' : ''}`;
   return t ? <p className="rank-line"><strong>{t}</strong></p> : null;
 }
 

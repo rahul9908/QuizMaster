@@ -93,7 +93,7 @@ def _passages(nums, parts, size: int = 700):
 _SCHEMA = """CREATE VIRTUAL TABLE IF NOT EXISTS chat_passages USING fts5(text, quiz_id, first UNINDEXED,
   last UNINDEXED, tokenize='unicode61 remove_diacritics 2');
 CREATE TABLE IF NOT EXISTS chat_indexed(quiz_id TEXT PRIMARY KEY);"""
-_index_lock = threading.Lock()  # ponytail: one parse at a time across quizzes; per-quiz locks if that ever hurts
+_index_lock = threading.Lock()  # One document parse at a time across all quizzes; use per-quiz locks if contention ever appears.
 
 
 def _db():

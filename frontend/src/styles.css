@@ -469,3 +469,10 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
 .chat-qt { flex: 1; min-width: 0; color: var(--text); }
 .chat-qx { flex: none; font-size: var(--t1); font-weight: 500; color: var(--accent); }
 
+/* "Live" marker on views that update by themselves */
+.live-dot { display: inline-flex; align-items: center; gap: 6px; margin-left: var(--s2); font-size: var(--t1); font-weight: 500;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--ok); vertical-align: middle; }
+.live-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); animation: live-pulse 2s ease-in-out infinite; }
+@keyframes live-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .live-dot::before { animation: none; } }
+

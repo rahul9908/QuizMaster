@@ -6,6 +6,27 @@ const bus = new EventTarget();
 export const toast = (text, ms = 3500) => bus.dispatchEvent(new CustomEvent('toast', { detail: { text, ms } }));
 // Soft light-blue glow around the whole screen while anything on the page is in the
 // "AI working" state (.ai-working). Decorative only; the in-card label carries the meaning.
+// Keeps a view live for everyone: calls `load` now, then every `ms` while the tab is visible (hidden tabs
+// make no requests), and once more as soon as the tab is shown again. `deps` restart the cycle.
+export function useLive(load, ms, deps = []) {
+  const ref = useRef(load);
+  ref.current = load;
+  useEffect(() => {
+    let timer;
+    const tick = () => { if (document.visibilityState === 'visible') ref.current(); };
+    const shown = () => { if (document.visibilityState === 'visible') ref.current(); };
+    ref.current();
+    timer = setInterval(tick, ms);
+    document.addEventListener('visibilitychange', shown);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', shown); };
+  }, [ms, ...deps]);
+}
+
+// A small "Live" marker for views that update by themselves.
+export function LiveDot() {
+  return <span className="live-dot" title="Updates automatically">Live</span>;
+}
+
 export function ScreenGlow() {
   const [on, setOn] = useState(false);
   useEffect(() => {
