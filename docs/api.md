@@ -81,7 +81,7 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 | `ATTEMPT_START_RATE_LIMIT` | `60/hour` | Attempt starts (`POST /quizzes/{id}/attempts`) per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "attempt_starts"` |
 | `MAX_CONCURRENT_GENERATIONS` | `2` | Quizzes generating at once |
 | `GENERATION_QUEUE_MAX` | `10` | Waiting uploads beyond that; more → 429 `GENERATION_QUEUE_FULL` |
-| `HINTS_PER_QUIZ` | `3` | Hints per attempt (each attempt gets its own 3) |
+| `HINTS_PER_QUIZ` | `3` | Default hints per attempt for new quizzes (owner can change per quiz, 0..5) |
 | `REGENERATIONS_PER_IP` | `10/hour` | Owner regenerations per client IP across all quizzes; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations_ip"` |
 | `REGENERATIONS_PER_QUIZ` | `10/hour` | Owner regenerations (whole + single question) per quiz; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations"`. Budget guard also applies (503 `BUDGET_EXHAUSTED`) |
 | `OPENROUTER_BUDGET_USD` | `1.00` | Local spend cap for OpenRouter (owned by ai-agent) |
@@ -198,6 +198,7 @@ Errors: 404 `QUIZ_NOT_FOUND`.
   "version": 1,
   "regenerating": false,
   "last_regen_error": null,
+  "hints_per_attempt": 3,
   "created_at": "2026-11-20T05:31:00Z"
 }
 ```
@@ -345,6 +346,13 @@ All need header `X-Edit-Key`; wrong/missing -> 404 `QUIZ_NOT_FOUND`. The quiz mu
 200 { "quiz": <Quiz>, "questions": [ <QuestionFull>, ... ] }
 ```
 Current version only. Together with the owner endpoints below, the only place answers are returned before a player answers, and only to the key holder.
+
+### PATCH /api/quizzes/{quiz_id}/settings
+Owner only (`X-Edit-Key`). Body `{ "hints_per_attempt": 0..5 }` (integer; anything else is 422 `VALIDATION_ERROR`).
+```json
+200 { "quiz_id": "q_8f3a", "hints_per_attempt": 2 }
+```
+Applies to attempts started afterwards (each attempt copies the value as its `hints_total`); in-progress attempts are unchanged. With 0, the hint endpoint returns 409 `HINT_LIMIT_REACHED`. New quizzes start at `HINTS_PER_QUIZ`. Errors: 404 `QUIZ_NOT_FOUND` (also for a missing or wrong key), 422 `VALIDATION_ERROR`.
 
 ### POST /api/quizzes/{quiz_id}/regenerate
 No body. Regenerates the whole quiz in the background (same queue and concurrency cap as uploads). Returns at once; the old version stays playable until the swap.

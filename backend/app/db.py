@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS quizzes (
     edit_key_hash   TEXT,                   -- NULL for v1 quizzes: no owner
     version         INTEGER NOT NULL DEFAULT 1,
     regenerating    INTEGER NOT NULL DEFAULT 0,
-    last_regen_error TEXT
+    last_regen_error TEXT,
+    hints_per_attempt INTEGER NOT NULL DEFAULT 3 CHECK (hints_per_attempt BETWEEN 0 AND 5)
 );
 {QUESTIONS_DDL}
 CREATE TABLE IF NOT EXISTS hints (
@@ -133,7 +134,7 @@ def _cols(conn, table: str) -> set:
     return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
 
 
-def _migrate(conn) -> None:
+def _migrate(conn, default_hints: int) -> None:
     """Bring a v1 database up to the current shape. No-op on fresh or current DBs."""
     if not _cols(conn, "quizzes"):
         return
@@ -143,7 +144,8 @@ def _migrate(conn) -> None:
         conn.execute("DROP TRIGGER IF EXISTS hint_cap")  # recreated by SCHEMA; blocks table renames
         for col, ddl in (("uploader_ip", "TEXT"), ("edit_key_hash", "TEXT"),
                          ("version", "INTEGER NOT NULL DEFAULT 1"),
-                         ("regenerating", "INTEGER NOT NULL DEFAULT 0"), ("last_regen_error", "TEXT")):
+                         ("regenerating", "INTEGER NOT NULL DEFAULT 0"), ("last_regen_error", "TEXT"),
+                         ("hints_per_attempt", f"INTEGER NOT NULL DEFAULT {int(default_hints)}")):
             if col not in _cols(conn, "quizzes"):
                 conn.execute(f"ALTER TABLE quizzes ADD COLUMN {col} {ddl}")
         # SQLite can't drop a UNIQUE constraint, so v1 tables are rebuilt (12-step procedure).
@@ -173,11 +175,11 @@ def _migrate(conn) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
 
 
-def init_db(path: str) -> None:
+def init_db(path: str, default_hints: int = 3) -> None:
     conn = connect(path)
     try:
         conn.execute("PRAGMA journal_mode = WAL")
-        _migrate(conn)
+        _migrate(conn, default_hints)
         conn.executescript(SCHEMA)
         conn.execute(  # v1 attempts played the then-current questions (nothing was superseded yet)
             "INSERT INTO attempt_questions (attempt_id, question_id) SELECT a.id, q.id FROM attempts a "

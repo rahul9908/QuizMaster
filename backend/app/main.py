@@ -200,7 +200,7 @@ QUIZ_SELECT = ("SELECT q.*, CASE WHEN q.status='ready' THEN "
 def quiz_out(row) -> dict:
     return {k: row[k] for k in ("id", "title", "source_filename", "source_type", "status",
                                 "failure_code", "failure_reason", "question_count", "ai_mode",
-                                "created_at", "version", "last_regen_error")} | {
+                                "created_at", "version", "last_regen_error", "hints_per_attempt")} | {
         "location_type": "page" if row["source_type"] == "pdf" else "lines",
         "regenerating": bool(row["regenerating"])}
 
@@ -324,7 +324,17 @@ class QuizOut(BaseModel):
     version: int
     regenerating: bool
     last_regen_error: Optional[str]
+    hints_per_attempt: int
     created_at: str
+
+
+class SettingsIn(BaseModel):
+    hints_per_attempt: StrictInt = Field(ge=0, le=5)
+
+
+class SettingsOut(BaseModel):
+    quiz_id: str
+    hints_per_attempt: int
 
 
 class QuizList(BaseModel):
@@ -602,8 +612,10 @@ async def upload_quiz(request: Request):
         try:
             conn.execute(
                 "INSERT INTO quizzes (id, title, source_filename, source_type, stored_path, status, "
-                "ai_mode, created_at, uploader_ip, edit_key_hash) VALUES (?,?,?,?,?, 'processing', ?, ?, ?, ?)",
-                (quiz_id, name, name, ext, path, ai.ai_mode(), db.now(), ip, hash_token(edit_key)))
+                "ai_mode, created_at, uploader_ip, edit_key_hash, hints_per_attempt) "
+                "VALUES (?,?,?,?,?, 'processing', ?, ?, ?, ?, ?)",
+                (quiz_id, name, name, ext, path, ai.ai_mode(), db.now(), ip, hash_token(edit_key),
+                 s.hints_per_quiz))
         finally:
             conn.close()
         gen.submit(quiz_id, path, ext)
@@ -679,7 +691,7 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
         player = conn.execute("SELECT id FROM players WHERE username=?", (name,)).fetchone()
         if not player:
             raise ApiError(404, "PLAYER_NOT_FOUND", "No player with that username.")
-        quiz = conn.execute("SELECT status, version, edit_key_hash FROM quizzes WHERE id=?",
+        quiz = conn.execute("SELECT status, version, edit_key_hash, hints_per_attempt FROM quizzes WHERE id=?",
                             (quiz_id,)).fetchone()
         if not quiz:
             raise ApiError(404, "QUIZ_NOT_FOUND", "Quiz not found.")
@@ -692,7 +704,7 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
             "INSERT INTO attempts (id, player_id, quiz_id, quizmaster_id, token_hash, client_ip, "
             "hints_total, started_at, attempt_number, quiz_version, is_uploader) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (attempt_id, player["id"], quiz_id, persona_id, hash_token(token), ip,
-             s.hints_per_quiz, db.now(), number, quiz["version"], int(is_uploader)))
+             quiz["hints_per_attempt"], db.now(), number, quiz["version"], int(is_uploader)))
         questions = conn.execute("SELECT * FROM questions WHERE quiz_id=? AND superseded=0 ORDER BY number",
                                  (quiz_id,)).fetchall()
         conn.executemany("INSERT INTO attempt_questions (attempt_id, question_id) VALUES (?,?)",
@@ -703,7 +715,7 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
         "attempt_number": number, "display_name": display_name(name, number), "quiz_version": quiz["version"],
         "quizmaster": {"id": persona_id, "name": meta["name"],
                        "intro": persona_lines(conn, quiz_id, persona_id)["intro"]},
-        "hints_total": s.hints_per_quiz, "hints_remaining": s.hints_per_quiz,
+        "hints_total": quiz["hints_per_attempt"], "hints_remaining": quiz["hints_per_attempt"],
         "questions": [question_out(q) for q in questions],
     }
 
@@ -942,6 +954,13 @@ def edit_view(quiz_id: str, conn=Depends(get_db), key: Optional[str] = EditKey):
     return {"quiz": quiz_out(quiz), "questions": [full_question(conn, q) for q in current_questions(conn, quiz_id)]}
 
 
+@api.patch("/quizzes/{quiz_id}/settings", response_model=SettingsOut)
+def quiz_settings(quiz_id: str, body: SettingsIn, conn=Depends(get_db), key: Optional[str] = EditKey):
+    require_owner(conn, quiz_id, key)
+    conn.execute("UPDATE quizzes SET hints_per_attempt=? WHERE id=?", (body.hints_per_attempt, quiz_id))
+    return {"quiz_id": quiz_id, "hints_per_attempt": body.hints_per_attempt}
+
+
 @api.post("/quizzes/{quiz_id}/regenerate", response_model=RegenOut, status_code=202)
 def regenerate_quiz(quiz_id: str, request: Request, conn=Depends(get_db), key: Optional[str] = EditKey):
     st = request.app.state
@@ -1113,7 +1132,7 @@ async def lifespan(app: FastAPI):
     s: Settings = app.state.settings
     os.makedirs(os.path.dirname(os.path.abspath(s.db_path)), exist_ok=True)
     os.makedirs(s.upload_dir, exist_ok=True)
-    db.init_db(s.db_path)  # schema + mark interrupted quizzes failed
+    db.init_db(s.db_path, s.hints_per_quiz)  # schema + mark interrupted quizzes failed
     if worker.ai is not None:
         try:
             worker.ai.init(s.db_path)

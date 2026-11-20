@@ -615,3 +615,31 @@ def test_patch_duplicate_and_too_long(client):
         r = client.patch(url, headers=owner(client), json={f: "x" * 6000})
         assert r.status_code == 422 and r.json()["error"]["code"] == "INVALID_QUESTION"
         assert r.json()["error"]["details"]["issues"] == ["too_long"]
+
+
+def test_hints_per_attempt_setting(client):
+    qid = ready_quiz(client)
+    h = owner(client)
+    url = f"/api/quizzes/{qid}/settings"
+    assert client.get(f"/api/quizzes/{qid}").json()["hints_per_attempt"] == 3
+    for bad in (None, {}, {"X-Edit-Key": "wrong"}):
+        assert client.patch(url, json={"hints_per_attempt": 1}, headers=bad or {}).status_code == 404
+    assert client.patch("/api/quizzes/nope/settings", json={"hints_per_attempt": 1}, headers=h).status_code == 404
+    for bad in (-1, 6, "2", 2.5, True, None):
+        r = client.patch(url, json={"hints_per_attempt": bad}, headers=h)
+        assert r.status_code == 422 and r.json()["error"]["code"] == "VALIDATION_ERROR", bad
+    assert client.get(f"/api/quizzes/{qid}").json()["hints_per_attempt"] == 3
+
+    first = start(client, qid, "early").json()
+    assert client.patch(url, json={"hints_per_attempt": 0}, headers=h).json() == {"quiz_id": qid, "hints_per_attempt": 0}
+    assert client.get(f"/api/quizzes/{qid}").json()["hints_per_attempt"] == 0
+    qs = first["questions"][0]["id"]
+    assert client.post(f"/api/attempts/{first['attempt_id']}/questions/{qs}/hint", headers=tok(first)).status_code == 200
+    assert first["hints_total"] == 3
+
+    late = start(client, qid, "late").json()
+    assert (late["hints_total"], late["hints_remaining"]) == (0, 0)
+    r = client.post(f"/api/attempts/{late['attempt_id']}/questions/{late['questions'][0]['id']}/hint", headers=tok(late))
+    assert r.status_code == 409 and r.json()["error"]["code"] == "HINT_LIMIT_REACHED"
+    assert client.get(f"/api/attempts/{late['attempt_id']}", headers=tok(late)).json()["hints_total"] == 0
+    assert client.get(f"/api/attempts/{first['attempt_id']}", headers=tok(first)).json()["hints_total"] == 3
