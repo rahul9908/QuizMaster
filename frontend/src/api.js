@@ -11,7 +11,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path, { method = 'GET', body, token, form } = {}) {
+export async function api(path, { method = 'GET', body, token, form, editKey } = {}) {
   const headers = {};
   let payload;
   if (form) payload = form;
@@ -20,6 +20,7 @@ export async function api(path, { method = 'GET', body, token, form } = {}) {
     payload = JSON.stringify(body);
   }
   if (token) headers['X-Attempt-Token'] = token;
+  if (editKey) headers['X-Edit-Key'] = editKey;
   let res;
   try {
     res = await fetch(BASE + path, { method, headers, body: payload });
@@ -74,10 +75,17 @@ export function errorText(err) {
     case 'PLAYER_NOT_FOUND': return 'No player with that username. Pick your username again.';
     case 'QUIZ_NOT_FOUND': return 'That quiz no longer exists.';
     case 'ATTEMPT_NOT_FOUND': return 'This attempt could not be found, or this browser does not hold its token.';
-    case 'QUESTION_NOT_FOUND': return 'That question is not part of this quiz.';
+    case 'QUESTION_NOT_FOUND':
+      return d.reason === 'superseded'
+        ? 'That question was just replaced by another edit. The list has been reloaded.'
+        : 'That question is not part of this quiz.';
+    case 'INVALID_QUESTION': return 'The question was not saved. Fix the problems shown below.';
     case 'METHOD_NOT_ALLOWED': return 'That action is not allowed.';
     case 'QUIZ_NOT_READY': return `This quiz is not ready to play (status: ${d.status || 'unknown'}).`;
-    case 'ATTEMPT_EXISTS': return 'You already have an attempt for this quiz. Only one attempt per player per quiz is allowed.';
+    case 'QUIZ_BUSY':
+      return d.status === 'regenerating'
+        ? 'The whole quiz is being regenerated right now. Wait for it to finish.'
+        : 'Another edit on this quiz is in progress. Try again in a moment.';
     case 'ATTEMPT_FINISHED': return 'This attempt is already finished.';
     case 'ALREADY_ANSWERED': return 'You already answered this question.';
     case 'HINT_LIMIT_REACHED': return 'You have used all your hints for this quiz.';
@@ -89,7 +97,7 @@ export function errorText(err) {
     }
     case 'INVALID_USERNAME': return USERNAME_ISSUES[d.issue] || 'That username is not valid.';
     case 'RATE_LIMITED':
-      if (d.limit === 'attempts') return 'This network has already started the maximum number of attempts for this quiz.';
+      if (d.limit === 'regenerations') return `Too many regenerations for this quiz. Try again in ${retryText(err.retryAfter)}.`;
       return `Too many requests${d.limit ? ` (${d.limit})` : ''}. Try again in ${retryText(err.retryAfter)}.`;
     case 'GENERATION_QUEUE_FULL': return `Too many quizzes are being generated right now. Try again in ${retryText(err.retryAfter)}.`;
     case 'INTERNAL_ERROR': return 'The server hit an unexpected error. Please try again.';
@@ -100,10 +108,30 @@ export function errorText(err) {
   }
 }
 
+// Edit keys (quiz owner): localStorage key per quiz id. Lost with browser data; the server cannot recover it.
+export const saveEditKey = (quizId, key) => localStorage.setItem('qm_editkey:' + quizId, key);
+export const getEditKey = (quizId) => localStorage.getItem('qm_editkey:' + quizId);
+
+const REGEN_ERRORS = {
+  scanned: 'the PDF has no text layer', encrypted: 'the PDF is password-protected', corrupt: 'the file could not be parsed',
+  empty: 'no usable text', too_many_pages: 'too many pages', too_few_questions: 'fewer than 5 valid questions could be made',
+  ai_unavailable: 'the AI was unavailable', budget_exhausted: 'the AI budget was reached', interrupted: 'the server restarted',
+  internal_error: 'an unexpected server error',
+};
+export const regenErrorText = (code) => REGEN_ERRORS[code] || code;
+
 // Attempt tokens: localStorage key per attempt id. Value also records owner + quiz so we can offer resume.
 const PREFIX = 'qm_attempt:';
 export function saveAttempt(id, token, username, quizId) {
-  localStorage.setItem(PREFIX + id, JSON.stringify({ token, username, quiz_id: quizId }));
+  localStorage.setItem(PREFIX + id, JSON.stringify({ token, username, quiz_id: quizId, t: Date.now() }));
+}
+export function markDone(id) {
+  try {
+    const v = JSON.parse(localStorage.getItem(PREFIX + id));
+    if (v) localStorage.setItem(PREFIX + id, JSON.stringify({ ...v, done: true }));
+  } catch {
+    /* ignore */
+  }
 }
 export function getToken(id) {
   try {
@@ -112,18 +140,20 @@ export function getToken(id) {
     return null;
   }
 }
+// Newest stored attempt of this user on this quiz that is not known to be finished.
 export function findAttempt(username, quizId) {
+  let best = null;
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
     if (!k.startsWith(PREFIX)) continue;
     try {
       const v = JSON.parse(localStorage.getItem(k));
-      if (v.username === username && v.quiz_id === quizId) return k.slice(PREFIX.length);
+      if (v.username === username && v.quiz_id === quizId && !v.done && (!best || (v.t || 0) > best.t)) best = { id: k.slice(PREFIX.length), t: v.t || 0 };
     } catch {
       /* ignore bad entry */
     }
   }
-  return null;
+  return best?.id || null;
 }
 
 export function locationText(loc) {

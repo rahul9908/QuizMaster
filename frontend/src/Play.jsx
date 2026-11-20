@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, ApiError, getToken, locationText } from './api.js';
+import { api, ApiError, getToken, locationText, markDone } from './api.js';
 import { Err } from './App.jsx';
 
 export default function Play({ attemptId, onFinished, onLeave }) {
@@ -33,6 +33,7 @@ export default function Play({ attemptId, onFinished, onLeave }) {
     setErr(null);
     try {
       const r = await api(`/attempts/${attemptId}/finish`, { method: 'POST', token });
+      markDone(attemptId);
       onFinished({ ...r, quizmaster: a?.quizmaster });
     } catch (e) {
       setErr(e);
@@ -104,6 +105,7 @@ export default function Play({ attemptId, onFinished, onLeave }) {
     <section>
       <div className="card">
         <h2>{att.quizmaster.name}</h2>
+        <p className="meta">Playing as {att.display_name}</p>
         <blockquote>
           <p>{att.quizmaster.intro}</p>
         </blockquote>

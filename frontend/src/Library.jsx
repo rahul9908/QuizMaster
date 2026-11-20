@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, findAttempt, saveAttempt } from './api.js';
+import { api, findAttempt, getEditKey, regenErrorText, saveAttempt, saveEditKey } from './api.js';
 import { Err } from './App.jsx';
 
-export default function Library({ user, health, onPlay }) {
+export default function Library({ user, health, onPlay, onEdit, onBoard }) {
   const [quizzes, setQuizzes] = useState(null);
   const [err, setErr] = useState(null);
   const [starting, setStarting] = useState(null); // quiz id whose start panel is open
@@ -22,7 +22,7 @@ export default function Library({ user, health, onPlay }) {
   }, []);
 
   // Poll every 2 s while anything is still processing (one list request covers all of them).
-  const anyProcessing = quizzes?.some((q) => q.status === 'processing');
+  const anyProcessing = quizzes?.some((q) => q.status === 'processing' || q.regenerating);
   useEffect(() => {
     if (!anyProcessing) return;
     const t = setInterval(load, 2000);
@@ -52,12 +52,21 @@ export default function Library({ user, health, onPlay }) {
                 <>
                   <p className="status ready">
                     Ready: {q.question_count} questions{q.ai_mode === 'stub' && ' (demo mode)'}
+                    {q.version > 1 && ` (version ${q.version})`}
                   </p>
+                  {q.regenerating && <p className="notice" aria-live="polite">Regenerating... the current version stays playable.</p>}
+                  {q.last_regen_error && (
+                    <p className="error">Last regeneration failed: {regenErrorText(q.last_regen_error)}. The previous version is still live.</p>
+                  )}
                   <Cost id={q.id} />
                   {starting === q.id ? (
                     <Start quiz={q} user={user} onPlay={onPlay} onCancel={() => setStarting(null)} />
                   ) : (
-                    <PlayButton quiz={q} user={user} onPlay={onPlay} onStart={() => setStarting(q.id)} />
+                    <p>
+                      <PlayButton quiz={q} user={user} onPlay={onPlay} onStart={() => setStarting(q.id)} />{' '}
+                      <button type="button" onClick={() => onBoard(q.id)}>Leaderboard</button>
+                      {getEditKey(q.id) && <>{' '}<button type="button" onClick={() => onEdit(q.id)}>Edit quiz</button></>}
+                    </p>
                   )}
                 </>
               )}
@@ -71,8 +80,12 @@ export default function Library({ user, health, onPlay }) {
 
 function PlayButton({ quiz, user, onPlay, onStart }) {
   const local = findAttempt(user, quiz.id);
-  if (local) return <button type="button" onClick={() => onPlay(local)}>Resume / view my attempt</button>;
-  return <button type="button" onClick={onStart}>Play</button>;
+  return (
+    <>
+      {local && <><button type="button" onClick={() => onPlay(local)}>Resume attempt</button>{' '}</>}
+      <button type="button" onClick={onStart}>{local ? 'Start new attempt' : 'Take quiz'}</button>
+    </>
+  );
 }
 
 function Upload({ onUploaded, health }) {
@@ -91,8 +104,9 @@ function Upload({ onUploaded, health }) {
     setErr(null);
     setMsg(null);
     try {
-      await api('/quizzes', { method: 'POST', form });
-      setMsg(`Uploaded ${file.name}. Processing has started; it will appear as ready below.`);
+      const r = await api('/quizzes', { method: 'POST', form });
+      saveEditKey(r.id, r.edit_key);
+      setMsg(`Uploaded ${file.name}. Processing has started; it will appear as ready below. This browser is the quiz owner; clearing browser data loses edit access.`);
       input.current.value = '';
       onUploaded();
     } catch (e2) {
@@ -151,7 +165,11 @@ function Start({ quiz, user, onPlay, onCancel }) {
     setBusy(true);
     setErr(null);
     try {
-      const a = await api(`/quizzes/${quiz.id}/attempts`, { method: 'POST', body: { username: user, quizmaster_id: choice } });
+      const a = await api(`/quizzes/${quiz.id}/attempts`, {
+        method: 'POST',
+        body: { username: user, quizmaster_id: choice },
+        editKey: getEditKey(quiz.id) || undefined,
+      });
       saveAttempt(a.attempt_id, a.attempt_token, user, quiz.id);
       onPlay(a.attempt_id);
     } catch (e2) {
@@ -159,8 +177,6 @@ function Start({ quiz, user, onPlay, onCancel }) {
       setBusy(false);
     }
   }
-
-  const local = err?.code === 'ATTEMPT_EXISTS' ? findAttempt(user, quiz.id) : null;
 
   return (
     <form onSubmit={start} className="start">
@@ -182,12 +198,7 @@ function Start({ quiz, user, onPlay, onCancel }) {
       <button type="submit" disabled={busy || !qms}>{busy ? 'Starting...' : 'Start quiz'}</button>{' '}
       <button type="button" onClick={onCancel}>Cancel</button>
       <Err error={err} />
-      {err?.code === 'ATTEMPT_EXISTS' &&
-        (local ? (
-          <button type="button" onClick={() => onPlay(local)}>Resume my attempt</button>
-        ) : (
-          <p>That attempt was started in another browser (its token isn't stored here), so it can't be continued from here.</p>
-        ))}
+      {getEditKey(quiz.id) && <p className="meta">You own this quiz, so your attempts are listed but not ranked.</p>}
     </form>
   );
 }

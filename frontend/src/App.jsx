@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api, errorText, getToken } from './api.js';
 import Library from './Library.jsx';
 import Play from './Play.jsx';
+import Edit from './Edit.jsx';
 
 const USER_KEY = 'qm_username';
 const CURRENT_KEY = 'qm_current_attempt';
@@ -71,9 +72,18 @@ export default function App() {
       />
     );
   else if (view.name === 'results') body = <Results result={view.result} go={go} />;
+  else if (view.name === 'edit') body = <Edit key={view.quizId} quizId={view.quizId} onBack={() => go('library')} />;
+  else if (view.name === 'quizboard')
+    body = (
+      <>
+        <p><button type="button" onClick={() => go('library')}>Back to library</button></p>
+        <QuizBoard quizId={view.quizId} mine={user} />
+      </>
+    );
   else if (view.name === 'leaderboard') body = <Leaderboard user={user} />;
   else if (view.name === 'me') body = <History user={user} onPlay={play} />;
-  else body = <Library user={user} health={health} onPlay={play} />;
+  else body = <Library user={user} health={health} onPlay={play}
+      onEdit={(quizId) => setView({ name: 'edit', quizId })} onBoard={(quizId) => setView({ name: 'quizboard', quizId })} />;
 
   return (
     <>
@@ -133,7 +143,7 @@ function Login({ onLogin, initialError }) {
 function Results({ result, go }) {
   return (
     <section className="card">
-      <h2>Results</h2>
+      <h2>Results{result.display_name ? ` for ${result.display_name}` : ''}</h2>
       <p className="score">
         Score: {result.correct} / {result.total}
       </p>
@@ -145,7 +155,8 @@ function Results({ result, go }) {
         </blockquote>
       )}
       <button type="button" onClick={() => go('library')}>Back to library</button>{' '}
-      <button type="button" onClick={() => go('leaderboard')}>Leaderboard</button>
+      <button type="button" onClick={() => go('leaderboard')}>Overall leaderboard</button>
+      <QuizBoard quizId={result.quiz_id} mine={result.display_name} />
     </section>
   );
 }
@@ -159,19 +170,19 @@ function Leaderboard({ user }) {
   return (
     <section>
       <h2>Leaderboard</h2>
-      <p>Total correct answers across all quizzes (first attempt per quiz only).</p>
+      <p>Total correct answers across all quizzes, counting your best attempt per quiz. Uploaders of a quiz are not ranked on it.</p>
       <Err error={err} />
       {!data && !err && <p>Loading...</p>}
       {data && data.entries.length === 0 && <p>No scores yet.</p>}
       {data && data.entries.length > 0 && (
         <table>
           <thead>
-            <tr><th>Rank</th><th>Player</th><th>Correct</th><th>Quizzes played</th></tr>
+            <tr><th>Rank</th><th>Player</th><th>Correct</th><th>Quizzes played</th><th>Attempts</th></tr>
           </thead>
           <tbody>
             {data.entries.map((e) => (
               <tr key={e.username} className={e.username === user ? 'me' : undefined}>
-                <td>{e.rank}</td><td>{e.username}</td><td>{e.total_correct}</td><td>{e.quizzes_played}</td>
+                <td>{e.rank}</td><td>{e.username}</td><td>{e.total_correct}</td><td>{e.quizzes_played}</td><td>{e.attempts}</td>
               </tr>
             ))}
           </tbody>
@@ -202,7 +213,7 @@ function History({ user, onPlay }) {
           ) : (
             <table>
               <thead>
-                <tr><th>Quiz</th><th>Score</th><th>Hints</th><th>Status</th><th>Started</th><th></th></tr>
+                <tr><th>Quiz</th><th>Attempt</th><th>Score</th><th>Hints</th><th>Status</th><th>Started</th><th></th></tr>
               </thead>
               <tbody>
                 {data.attempts.map((a) => {
@@ -231,6 +242,39 @@ function History({ user, onPlay }) {
             </table>
           )}
         </>
+      )}
+    </section>
+  );
+}
+
+function QuizBoard({ quizId, mine }) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    api(`/quizzes/${quizId}/leaderboard?limit=50`).then(setData, setErr);
+  }, [quizId]);
+  return (
+    <section>
+      <h3>Leaderboard for this quiz</h3>
+      <Err error={err} />
+      {!data && !err && <p>Loading...</p>}
+      {data && data.entries.length === 0 && <p>No finished or started attempts yet.</p>}
+      {data && data.entries.length > 0 && (
+        <table>
+          <thead>
+            <tr><th>Rank</th><th>Player</th><th>Correct</th><th>Hints</th></tr>
+          </thead>
+          <tbody>
+            {data.entries.map((e, i) => (
+              <tr key={i} className={e.display_name === mine ? 'me' : undefined}>
+                <td>{e.counts_for_leaderboard ? e.rank : '-'}</td>
+                <td>{e.display_name}{!e.counts_for_leaderboard && <small> (owner, not ranked)</small>}</td>
+                <td>{e.correct} / {e.total}</td>
+                <td>{e.hints_used}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </section>
   );

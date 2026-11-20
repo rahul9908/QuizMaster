@@ -56,3 +56,10 @@ table { border-collapse: collapse; width: 100%; background: #fff; }
 th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid #ddd; }
 tr.me { background: #e3f2fd; }
 .start { margin-top: 0.75rem; }
+textarea, .optrow input:not([type="radio"]) { font: inherit; width: 100%; padding: 0.4rem; border: 1px solid #555; border-radius: 4px; }
+.optrow { display: flex; gap: 0.5rem; align-items: center; margin: 0.3rem 0; }
+.editlist { padding-left: 1.5rem; }
+.opts { margin: 0.25rem 0; }
+.correct-opt { color: #1b5e20; font-weight: 600; }
+.bar { background: #eee; height: 0.6rem; width: 6rem; border-radius: 3px; overflow: hidden; }
+.bar div { background: #2e7d32; height: 100%; }
