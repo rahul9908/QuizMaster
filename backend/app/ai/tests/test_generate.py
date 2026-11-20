@@ -291,3 +291,16 @@ def test_on_document_runs_before_any_ai_call(write, live):
     with pytest.raises(QuizGenerationError):
         ai.generate_quiz("OD", write("c.txt", " ".join(SENTENCES)), "txt", on_document=stop)
     assert seen and "Mitochondria" in seen[0] and fake.chat_requests == []
+
+
+def test_fixed_lines_mode_asks_for_no_persona_lines(write, live, monkeypatch):
+    """Default cost-saving mode: the model writes only title + questions; the lines are the handwritten pool."""
+    from app.ai.persona import STUB_LINES
+    monkeypatch.setenv("PERSONA_LINES", "fixed")
+    qs = [good_question(SENTENCES[i], f"answer{i}", i) for i in range(6)]
+    fake = live(FakeOpenRouter([(200, model_reply(qs), 0.001)]))
+    quiz = ai.generate_quiz("F1", write("c.txt", " ".join(SENTENCES)), "txt")
+    req = fake.chat_requests[0]
+    assert "persona_lines" not in req["response_format"]["json_schema"]["schema"]["properties"]
+    assert "PERSONA LINES" not in req["messages"][0]["content"]
+    assert quiz.persona_lines["quizbeard"].correct_reactions == STUB_LINES["quizbeard"]["correct"]

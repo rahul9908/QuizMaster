@@ -339,3 +339,9 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Verified: 247 backend tests; mocked Playwright voice loop (two turns, auto re-listen, limit stop, End, log) plus the chat, History and voice suites.
 - AI mistakes caught: the performance pattern used `missed?`, which never matches "miss", so "What did I miss?" got the off-topic nudge; fixed to `miss(?:ed|es)?`. One agent test assumed two sentences were in different passages of a tiny document; removed that assertion.
 
+## 2026-11-20T21:32Z - main session: requirements check on a clean checkout, then cost cuts
+- Check: fresh `git clone` (no .env, no keys) built and run as a separate compose project on :8081. End-to-end over HTTP: 200-page PDF upload, library, 5-10 questions with sources, players, 3 hints then refused, no answers or quotes before answering, forged tokens refused, re-answer refused, scores per username, overall and per-quiz boards, cost endpoints, chat, duplicate upload 409, fake PDF rejected, planted-instruction document not quizzed. 21/21 passed. Gap found: no README yet.
+- Cost (user is very cost-sensitive): `PERSONA_LINES=fixed` by default. Reactions and verdicts come from the handwritten set shared by every quiz, so the model no longer writes ~45 lines per quiz (fewer output tokens) and xAI voices each line once, ever, then replays it from the cache. Per new quiz xAI only voices the intro (about $0.002). `XAI_CHAT_VOICE=0` by default: chat replies use the free browser voice (xAI would be about $0.006 per reply); a refused chat reply no longer switches the quizmaster's own lines off xAI.
+- Also: stub feedback lists misses as "Q1, Q2 and Q3".
+- Verified: 249 backend tests, the voice, chat, History and voice-mode browser suites.
+

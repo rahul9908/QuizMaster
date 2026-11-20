@@ -123,7 +123,9 @@ export function useVoice(attemptId, persona) {
       }
       if (my !== seq.current || mutedRef.current) return; // stopped, muted or replaced meanwhile
       if (url) { playAudio(url); return played; }
-      xaiDown.current = true; // 204 (no key, budget used, provider down), error or timeout: browser voice from now on
+      // 204 (no key, budget used, provider down), error or timeout: browser voice from now on. A chat reply
+      // refused by XAI_CHAT_VOICE=0 only falls back for itself; the quizmaster's own lines stay on xAI.
+      if (!opts.replyId) xaiDown.current = true;
     }
     if (synth) { sayInBrowser(text, mood); return played; }
     fin.current = null;

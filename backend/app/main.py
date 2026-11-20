@@ -1231,6 +1231,8 @@ def quizmaster_speech(attempt_id: str, body: SpeechIn, request: Request, conn=De
     st = request.app.state
     st.limiter.hit(f"speech:{client_ip(request)}", *st.settings.speech_rate, "speech")
     a = load_attempt(conn, attempt_id, token)
+    if body.reply_id is not None and not st.settings.xai_chat_voice:
+        return Response(status_code=204)  # chat replies use the free browser voice unless XAI_CHAT_VOICE=1
     if body.reply_id is not None:  # a chat reply the server itself wrote for this attempt
         row = conn.execute("SELECT reply FROM chat_messages WHERE id=? AND attempt_id=? AND kind!='pending' "
                            "AND reply!=''", (body.reply_id, attempt_id)).fetchone()

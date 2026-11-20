@@ -231,7 +231,8 @@ def _results_reply(quiz_id, persona, lines, message, results, question, quiz_pat
     if ai_mode() == "stub":
         text = f"You got {right} of {len(results)}."
         if missed:
-            text += " You missed " + " and ".join(f"Q{r['number']} ({where(r)})" for r in missed) + "."
+            names = [f"Q{r['number']} ({where(r)})" for r in missed]
+            text += " You missed " + (", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]) + "."
         else:
             text += " No misses."
         pick = focus or (missed[0] if missed else None)

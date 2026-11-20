@@ -77,7 +77,17 @@ def test_chat_rate_limited_per_ip(make_client, fake_ai):
     assert codes == [200, 200, 429]
 
 
-def test_chat_reply_can_be_spoken_by_id_only_for_its_attempt(client, fake_ai):
+def test_chat_replies_use_the_browser_voice_by_default(client, fake_ai):
+    a, h, _ = setup(client, fake_ai)
+    fake_ai.VoiceUnavailable = RuntimeError
+    fake_ai.speak = lambda *args, **kw: (_ for _ in ()).throw(AssertionError("xAI must not be called"))
+    rid = client.post(f"/api/attempts/{a['attempt_id']}/chat", json={"message": "What do ribosomes do?"},
+                      headers=h).json()["reply_id"]
+    assert client.post(f"/api/attempts/{a['attempt_id']}/speech", json={"reply_id": rid}, headers=h).status_code == 204
+
+
+def test_chat_reply_can_be_spoken_by_id_only_for_its_attempt(make_client, fake_ai):
+    client = make_client(XAI_CHAT_VOICE="1")
     a, h, _ = setup(client, fake_ai)
     spoken = []
     fake_ai.VoiceUnavailable = RuntimeError
@@ -155,7 +165,7 @@ def test_unexpected_error_does_not_leave_a_pending_row(make_client, fake_ai, tmp
 
 
 def test_pending_row_cannot_be_spoken(make_client, fake_ai, tmp_path):
-    c = make_client()
+    c = make_client(XAI_CHAT_VOICE="1")  # with chat voice on, a pending row is still refused
     a, h, _ = setup(c, fake_ai)
     spoken = []
     fake_ai.VoiceUnavailable = RuntimeError

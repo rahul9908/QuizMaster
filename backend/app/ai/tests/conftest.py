@@ -54,6 +54,7 @@ def env(tmp_path, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("AI_RETRY_BACKOFF_S", "0")
     monkeypatch.setenv("AI_DAILY_BUDGET_SHARE", "1")  # daily cap off unless a test turns it on
+    monkeypatch.setenv("PERSONA_LINES", "ai")  # most tests cover model-written lines; fixed mode has its own test
     llm._price_cache.clear()
     # Any accidental real network call fails loudly.
     monkeypatch.setattr(llm, "TRANSPORT", httpx.MockTransport(lambda r: pytest.fail(f"unexpected HTTP {r.url}")))

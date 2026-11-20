@@ -101,6 +101,8 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 | `CHAT_RATE_LIMIT` / `CHAT_GLOBAL_LIMIT` | `60/hour` / `600/hour` | Chat messages per client IP / from all clients together |
 | `CHAT_MAX_TOKENS` / `CHAT_DEADLINE_S` | `1500` / `25` | Most output tokens per chat reply / seconds before a reply gives up (calm `unavailable` line) |
 | `CHAT_BUDGET_SHARE` | `0.1` | Share of the OpenRouter budget chat may spend per UTC day (today's `play` spend plus open reservations); beyond it the quizmaster gives the calm `unavailable` line. A chat call is a single try (no retries) |
+| `PERSONA_LINES` | `fixed` | `fixed`: quizmaster reactions/verdicts come from the handwritten set shared by all quizzes (the model writes less; each line is voiced once by xAI, then cached). `ai`: model-written lines per quiz |
+| `XAI_CHAT_VOICE` | `0` | `1`: chat replies are spoken by xAI too; `0`: the browser voice speaks them (free) |
 | `MIN_DOC_CHARS` / `MIN_DOC_WORDS` | `300` / `50` | Smallest document worth a quiz (characters / different words); less fails as `too_short` before any AI call |
 | `OPENROUTER_BUDGET_USD` | `1.00` | Local spend cap for OpenRouter (owned by ai-agent) |
 | `XAI_BUDGET_USD` | `0` | Local spend cap for xAI (quizmaster voice). `0` = browser voice only |
@@ -510,7 +512,7 @@ The quizmaster's voice for one line of this attempt's quizmaster (xAI text-to-sp
 ```json
 { "text": "<one of this quiz's lines for the attempt's quizmaster>" }
 ```
-or `{ "reply_id": 12 }`: one of this attempt's own chat replies (see `POST /api/attempts/{attempt_id}/chat`), spoken in a neutral tone. A `reply_id` from another attempt is refused (422).
+or `{ "reply_id": 12 }` (only when `XAI_CHAT_VOICE=1`; otherwise 204 and the UI uses the free browser voice for chat replies): one of this attempt's own chat replies (see `POST /api/attempts/{attempt_id}/chat`), spoken in a neutral tone. A `reply_id` from another attempt is refused (422).
 
 For a `text` line the server picks the tone from the line (intro: neutral; right-answer reactions and the high/mid verdicts: happy, with a light chuckle; wrong-answer reactions and the low verdict: sad, with a sigh). Any `mood` sent by the client is ignored, so each line is one paid recording.
 - `200` `audio/mpeg`: the MP3.
