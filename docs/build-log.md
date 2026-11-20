@@ -197,3 +197,9 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Edit screen: "Hints per attempt" 0-5 with Save, PATCH /quizzes/{id}/settings, errors shown, noted as applying to new attempts only. Play hides the hint button when hints_total is 0.
 - Verified: npm run build, docker rebuild, curl /quiz/<id> returns index.html (200), Edge+playwright-core: open link -> username -> card -> Start -> question 1 -> back button returns to the quiz page.
 - Caught: backend had not yet deployed hints_per_attempt when I tested, so the card omits the hints line when the field is absent (guarded with != null). Settings PATCH not exercised against a live backend.
+
+## 2026-11-20T08:53Z - frontend-agent: leaderboard selector
+- Task: Leaderboard page gets a "Leaderboard" select (Overall default, then ready quizzes; duplicate titles get the date). Selection lives in the URL as /leaderboard?quiz=<id>; the library's per-quiz Leaderboard button opens it preselected.
+- Decisions: Used the path /leaderboard (nginx already falls back to index.html) rather than /?quiz=, so a plain "/" stays the library. Removed the separate 'quizboard' view; the per-quiz table is now a shared QuizTable used by the results screen and this page. Unknown quiz id in the URL still fetches and shows as "Selected quiz". No new dependencies.
+- Verified: npm run build, docker compose up --build frontend, Edge via playwright-core: select options, URL change, reload keeps selection, back works, owner row shows "(owner, not ranked)".
+- AI mistakes: none found.

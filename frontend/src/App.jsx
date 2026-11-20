@@ -11,7 +11,10 @@ const CURRENT_KEY = 'qm_current_attempt';
 // Only /quiz/<id> is a real URL; everything else lives at /.
 const parsePath = () => {
   const m = /^\/quiz\/([^/]+)\/?$/.exec(window.location.pathname);
-  return m ? { name: 'quiz', quizId: decodeURIComponent(m[1]) } : { name: 'library' };
+  if (m) return { name: 'quiz', quizId: decodeURIComponent(m[1]) };
+  if (/^\/leaderboard\/?$/.test(window.location.pathname))
+    return { name: 'leaderboard', quizId: new URLSearchParams(window.location.search).get('quiz') || '' };
+  return { name: 'library' };
 };
 
 export function Err({ error }) {
@@ -27,8 +30,10 @@ export default function App() {
   const [view, setViewRaw] = useState(parsePath);
 
   function setView(v) {
-    const path = v.name === 'quiz' ? '/quiz/' + encodeURIComponent(v.quizId) : '/';
-    if (window.location.pathname !== path) window.history.pushState(null, '', path);
+    let path = '/';
+    if (v.name === 'quiz') path = '/quiz/' + encodeURIComponent(v.quizId);
+    if (v.name === 'leaderboard') path = '/leaderboard' + (v.quizId ? '?quiz=' + encodeURIComponent(v.quizId) : '');
+    if (window.location.pathname + window.location.search !== path) window.history.pushState(null, '', path);
     setViewRaw(v);
   }
 
@@ -55,7 +60,7 @@ export default function App() {
     localStorage.setItem(USER_KEY, name);
     setUser(name);
     const current = localStorage.getItem(CURRENT_KEY);
-    if (parsePath().name === 'quiz') setViewRaw(parsePath()); // opened via share link
+    if (parsePath().name !== 'library') setViewRaw(parsePath()); // opened via share link
     else if (current) setView({ name: 'play', attemptId: current });
     else setView({ name: 'library' });
   }
@@ -95,17 +100,10 @@ export default function App() {
     body = <QuizPage key={view.quizId} quizId={view.quizId} user={user} onPlay={play} onLibrary={() => go('library')} />;
   else if (view.name === 'results') body = <Results result={view.result} go={go} />;
   else if (view.name === 'edit') body = <Edit key={view.quizId} quizId={view.quizId} onBack={() => go('library')} />;
-  else if (view.name === 'quizboard')
-    body = (
-      <>
-        <p><button type="button" onClick={() => go('library')}>Back to library</button></p>
-        <QuizBoard quizId={view.quizId} mine={user} />
-      </>
-    );
-  else if (view.name === 'leaderboard') body = <Leaderboard user={user} />;
+  else if (view.name === 'leaderboard') body = <Leaderboard user={user} quizId={view.quizId || ''} onSelect={(id) => setView({ name: 'leaderboard', quizId: id })} />;
   else if (view.name === 'me') body = <History user={user} onPlay={play} />;
   else body = <Library user={user} health={health} onPlay={play}
-      onEdit={(quizId) => setView({ name: 'edit', quizId })} onBoard={(quizId) => setView({ name: 'quizboard', quizId })} />;
+      onEdit={(quizId) => setView({ name: 'edit', quizId })} onBoard={(quizId) => setView({ name: 'leaderboard', quizId })} />;
 
   return (
     <>
@@ -183,20 +181,37 @@ function Results({ result, go }) {
   );
 }
 
-function Leaderboard({ user }) {
+function Leaderboard({ user, quizId, onSelect }) {
+  const [quizzes, setQuizzes] = useState([]);
+  const [qErr, setQErr] = useState(null);
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
   useEffect(() => {
-    api('/leaderboard?limit=50').then(setData, setErr);
+    api('/quizzes').then((d) => setQuizzes(d.quizzes.filter((q) => q.status === 'ready')), setQErr);
   }, []);
+  useEffect(() => {
+    setData(null);
+    setErr(null);
+    api(quizId ? `/quizzes/${encodeURIComponent(quizId)}/leaderboard?limit=50` : '/leaderboard?limit=50').then(setData, setErr);
+  }, [quizId]);
+  const label = (q) =>
+    quizzes.filter((o) => o.title === q.title).length > 1 ? `${q.title} (${new Date(q.created_at).toLocaleString()})` : q.title;
+  const known = !quizId || quizzes.some((q) => q.id === quizId);
   return (
     <section>
       <h2>Leaderboard</h2>
-      <p>Total correct answers across all quizzes, counting your best attempt per quiz. Uploaders of a quiz are not ranked on it.</p>
+      <label htmlFor="board">Leaderboard</label>{' '}
+      <select id="board" value={quizId} onChange={(e) => onSelect(e.target.value)}>
+        <option value="">Overall (all quizzes)</option>
+        {quizzes.map((q) => <option key={q.id} value={q.id}>{label(q)}</option>)}
+        {!known && !qErr && quizzes.length > 0 && <option value={quizId}>Selected quiz</option>}
+      </select>
+      <Err error={qErr} />
+      {!quizId && <p>Total correct answers across all quizzes, counting your best attempt per quiz. Uploaders of a quiz are not ranked on it.</p>}
       <Err error={err} />
       {!data && !err && <p>Loading...</p>}
-      {data && data.entries.length === 0 && <p>No scores yet.</p>}
-      {data && data.entries.length > 0 && (
+      {data && data.entries.length === 0 && <p>{quizId ? 'No finished or started attempts yet.' : 'No scores yet.'}</p>}
+      {data && data.entries.length > 0 && (quizId ? <QuizTable entries={data.entries} mine={user} /> : (
         <table>
           <thead>
             <tr><th>Rank</th><th>Player</th><th>Correct</th><th>Quizzes played</th><th>Attempts</th></tr>
@@ -209,7 +224,7 @@ function Leaderboard({ user }) {
             ))}
           </tbody>
         </table>
-      )}
+      ))}
     </section>
   );
 }
@@ -281,13 +296,20 @@ function QuizBoard({ quizId, mine }) {
       <Err error={err} />
       {!data && !err && <p>Loading...</p>}
       {data && data.entries.length === 0 && <p>No finished or started attempts yet.</p>}
-      {data && data.entries.length > 0 && (
+      {data && data.entries.length > 0 && <QuizTable entries={data.entries} mine={mine} />}
+    </section>
+  );
+}
+
+function QuizTable({ entries, mine }) {
+  return (
+    <>
         <table>
           <thead>
             <tr><th>Rank</th><th>Player</th><th>Correct</th><th>Hints</th></tr>
           </thead>
           <tbody>
-            {data.entries.map((e, i) => (
+            {entries.map((e, i) => (
               <tr key={i} className={e.display_name === mine ? 'me' : undefined}>
                 <td>{e.counts_for_leaderboard ? e.rank : '-'}</td>
                 <td>{e.display_name}{!e.counts_for_leaderboard && <small> (owner, not ranked)</small>}</td>
@@ -297,7 +319,6 @@ function QuizBoard({ quizId, mine }) {
             ))}
           </tbody>
         </table>
-      )}
-    </section>
+    </>
   );
 }
