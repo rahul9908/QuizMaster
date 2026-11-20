@@ -37,7 +37,7 @@ export async function api(path, { method = 'GET', body, token, form, editKey } =
     const e = (data && data.error) || {};
     const retry = Number(res.headers.get('Retry-After')) || e.details?.retry_after_seconds;
     let code = e.code;
-    if (!code) code = res.status === 413 ? 'FILE_TOO_LARGE' : res.status >= 502 ? 'UPSTREAM' : 'HTTP';
+    if (!code) code = res.status === 413 ? 'FILE_TOO_LARGE' : res.status >= 500 ? 'UPSTREAM' : 'HTTP';
     throw new ApiError(res.status, code, e.message, e.details, retry);
   }
   return data;
@@ -69,6 +69,7 @@ export function errorText(err) {
   switch (err.code) {
     case 'NETWORK': return 'Could not reach the server. Check that it is running and try again.';
     case 'UPSTREAM': return 'The server is not responding right now. Please try again shortly.';
+    case 'HTTP': return 'Something went wrong talking to the server. Please try again.';
     case 'FILE_REJECTED': return FILE_REASONS[d.reason] || 'That file was rejected.';
     case 'BAD_REQUEST': return 'The request could not be read. Please try again.';
     case 'NOT_FOUND': return 'Not found.';

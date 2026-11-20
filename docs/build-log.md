@@ -186,3 +186,14 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Round-4 fixes committed (retry connect errors, stricter hint/question leak checks, document-language output, regen token cap, avoid reused passages).
 - Live smoke: make 50 s, whole regen 70 s.
 - Local commits only; nothing pushed, no GitHub remote.
+
+## 2026-11-20T UTC - backend-agent: per-quiz hints setting
+- Added `PATCH /api/quizzes/{id}/settings` (owner, StrictInt 0..5). Stored in `quizzes.hints_per_attempt` (NOT NULL, CHECK 0..5); migration adds it idempotently with DEFAULT = HINTS_PER_QUIZ (init_db now takes the default), so existing quizzes get the env value at migration time. New attempts copy it into `attempts.hints_total` (existing cap trigger enforces); in-progress attempts untouched. Quiz object exposes `hints_per_attempt`.
+- Test added in test_v2.py (0 hints, mid-attempt change, wrong key 404, validation).
+
+## 2026-11-20T09:00Z - frontend-agent: share link, hints setting
+- Share link `/quiz/:id` via plain history API (pushState on setView, popstate listener, no router lib). Only quiz pages get their own URL; all other screens live at `/`. Opening it without a username shows the username form first, then the quiz card (title, question count, hints per attempt, status, quizmaster choice, Start). Processing polls every 2 s; failed shows the reason; unknown id shows the API's QUIZ_NOT_FOUND text.
+- Copy link (library cards, edit screen, quiz page): navigator.clipboard, falling back to a read-only selectable input when it is refused or unavailable (non-HTTPS origin).
+- Edit screen: "Hints per attempt" 0-5 with Save, PATCH /quizzes/{id}/settings, errors shown, noted as applying to new attempts only. Play hides the hint button when hints_total is 0.
+- Verified: npm run build, docker rebuild, curl /quiz/<id> returns index.html (200), Edge+playwright-core: open link -> username -> card -> Start -> question 1 -> back button returns to the quiz page.
+- Caught: backend had not yet deployed hints_per_attempt when I tested, so the card omits the hints line when the field is absent (guarded with != null). Settings PATCH not exercised against a live backend.

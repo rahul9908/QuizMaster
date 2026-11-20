@@ -65,6 +65,7 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
                     <p>
                       <PlayButton quiz={q} user={user} onPlay={onPlay} onStart={() => setStarting(q.id)} />{' '}
                       <button type="button" onClick={() => onBoard(q.id)}>Leaderboard</button>
+                      {' '}<CopyLink id={q.id} />
                       {getEditKey(q.id) && <>{' '}<button type="button" onClick={() => onEdit(q.id)}>Edit quiz</button></>}
                     </p>
                   )}
@@ -146,6 +147,72 @@ function Cost({ id }) {
   );
 }
 
+export function CopyLink({ id }) {
+  const url = `${window.location.origin}/quiz/${id}`;
+  const [state, setState] = useState(null); // 'copied' | 'manual'
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setState('copied');
+    } catch {
+      setState('manual'); // no clipboard permission or insecure origin: show a selectable field
+    }
+  }
+  return (
+    <>
+      <button type="button" onClick={copy}>Copy link</button>
+      {state === 'copied' && <small role="status"> Link copied.</small>}
+      {state === 'manual' && (
+        <input readOnly value={url} aria-label="Quiz link" size={Math.min(url.length, 50)} autoFocus onFocus={(e) => e.target.select()} />
+      )}
+    </>
+  );
+}
+
+// Share-link landing page: /quiz/<id>.
+export function QuizPage({ quizId, user, onPlay, onLibrary }) {
+  const [quiz, setQuiz] = useState(null);
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    let stop = false;
+    let timer;
+    async function load() {
+      try {
+        const q = await api(`/quizzes/${quizId}`);
+        if (stop) return;
+        setQuiz(q);
+        setErr(null);
+        if (q.status === 'processing') timer = setTimeout(load, 2000);
+      } catch (e) {
+        if (!stop) setErr(e);
+      }
+    }
+    load();
+    return () => { stop = true; clearTimeout(timer); };
+  }, [quizId]);
+
+  return (
+    <section className="card">
+      <Err error={err} />
+      {!quiz && !err && <p>Loading...</p>}
+      {quiz && (
+        <>
+          <h2>{quiz.title}</h2>
+          <p className="meta">
+            {quiz.status === 'ready' && <>{quiz.question_count} questions. </>}
+            {quiz.hints_per_attempt != null && <>Hints per attempt: {quiz.hints_per_attempt}.</>}
+          </p>
+          {quiz.status === 'processing' && <p className="status" aria-live="polite">Processing: the quizmaster is still writing questions. This page updates by itself.</p>}
+          {quiz.status === 'failed' && <p className="status failed">Failed: {quiz.failure_reason || quiz.failure_code || 'unknown reason'}. This quiz cannot be played.</p>}
+          {quiz.status === 'ready' && <Start quiz={quiz} user={user} onPlay={onPlay} />}
+          <p><CopyLink id={quiz.id} /></p>
+        </>
+      )}
+      <p><button type="button" onClick={onLibrary}>Back to library</button></p>
+    </section>
+  );
+}
+
 function Start({ quiz, user, onPlay, onCancel }) {
   const [qms, setQms] = useState(null);
   const [choice, setChoice] = useState(null);
@@ -196,7 +263,7 @@ function Start({ quiz, user, onPlay, onCancel }) {
         </fieldset>
       )}
       <button type="submit" disabled={busy || !qms}>{busy ? 'Starting...' : 'Start quiz'}</button>{' '}
-      <button type="button" onClick={onCancel}>Cancel</button>
+      {onCancel && <button type="button" onClick={onCancel}>Cancel</button>}
       <Err error={err} />
       {getEditKey(quiz.id) && <p className="meta">You own this quiz, so your attempts are listed but not ranked.</p>}
     </form>

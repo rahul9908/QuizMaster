@@ -3,9 +3,16 @@ import { api, errorText, getToken } from './api.js';
 import Library from './Library.jsx';
 import Play from './Play.jsx';
 import Edit from './Edit.jsx';
+import { QuizPage } from './Library.jsx';
 
 const USER_KEY = 'qm_username';
 const CURRENT_KEY = 'qm_current_attempt';
+
+// Only /quiz/<id> is a real URL; everything else lives at /.
+const parsePath = () => {
+  const m = /^\/quiz\/([^/]+)\/?$/.exec(window.location.pathname);
+  return m ? { name: 'quiz', quizId: decodeURIComponent(m[1]) } : { name: 'library' };
+};
 
 export function Err({ error }) {
   return error ? <p className="error" role="alert">{errorText(error)}</p> : null;
@@ -17,7 +24,19 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [checking, setChecking] = useState(!!localStorage.getItem(USER_KEY));
   const [restoreErr, setRestoreErr] = useState(null);
-  const [view, setView] = useState({ name: 'library' });
+  const [view, setViewRaw] = useState(parsePath);
+
+  function setView(v) {
+    const path = v.name === 'quiz' ? '/quiz/' + encodeURIComponent(v.quizId) : '/';
+    if (window.location.pathname !== path) window.history.pushState(null, '', path);
+    setViewRaw(v);
+  }
+
+  useEffect(() => {
+    const onPop = () => setViewRaw(parsePath());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   useEffect(() => {
     api('/health').then(setHealth, setHealthErr);
@@ -36,7 +55,8 @@ export default function App() {
     localStorage.setItem(USER_KEY, name);
     setUser(name);
     const current = localStorage.getItem(CURRENT_KEY);
-    if (current) setView({ name: 'play', attemptId: current });
+    if (parsePath().name === 'quiz') setViewRaw(parsePath()); // opened via share link
+    else if (current) setView({ name: 'play', attemptId: current });
     else setView({ name: 'library' });
   }
 
@@ -71,6 +91,8 @@ export default function App() {
         onLeave={() => go('library')}
       />
     );
+  else if (view.name === 'quiz')
+    body = <QuizPage key={view.quizId} quizId={view.quizId} user={user} onPlay={play} onLibrary={() => go('library')} />;
   else if (view.name === 'results') body = <Results result={view.result} go={go} />;
   else if (view.name === 'edit') body = <Edit key={view.quizId} quizId={view.quizId} onBack={() => go('library')} />;
   else if (view.name === 'quizboard')

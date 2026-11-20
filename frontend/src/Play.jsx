@@ -150,9 +150,11 @@ export default function Play({ attemptId, onFinished, onLeave }) {
         {!a && (
           <p>
             <button type="submit" disabled={selected === null || !!busy}>{busy === 'answer' ? 'Checking...' : 'Submit answer'}</button>{' '}
-            <button type="button" onClick={() => hint(q)} disabled={!!busy || att.hints_remaining <= 0}>
-              {busy === 'hint' ? 'Getting hint...' : `Hint (${att.hints_remaining} of ${att.hints_total} left)`}
-            </button>
+            {att.hints_total > 0 && (
+              <button type="button" onClick={() => hint(q)} disabled={!!busy || att.hints_remaining <= 0}>
+                {busy === 'hint' ? 'Getting hint...' : `Hint (${att.hints_remaining} of ${att.hints_total} left)`}
+              </button>
+            )}
           </p>
         )}
 

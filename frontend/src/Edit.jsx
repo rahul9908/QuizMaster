@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, getEditKey, locationText, regenErrorText } from './api.js';
 import { Err } from './App.jsx';
+import { CopyLink } from './Library.jsx';
 
 const ISSUES = {
   quote_not_found: ['quote', 'This quote was not found in the document. Copy it exactly from the source.'],
@@ -102,6 +103,8 @@ export default function Edit({ quizId, onBack }) {
           {q.last_regen_error && !regenerating && (
             <p className="error">Last regeneration failed: {regenErrorText(q.last_regen_error)}. The previous version is still live.</p>
           )}
+          <p>Share: <CopyLink id={quizId} /></p>
+          <HintSetting quiz={q} quizId={quizId} editKey={key} onSaved={load} />
           <p>
             <button type="button" onClick={regenAll} disabled={locked}>{busy === 'all' ? 'Starting...' : 'Regenerate all'}</button>
           </p>
@@ -223,6 +226,38 @@ function EditForm({ q, quizId, editKey, onSaved, onStale, onCancel }) {
         <button type="submit" disabled={busy}>{busy ? 'Saving...' : 'Save'}</button>{' '}
         <button type="button" onClick={onCancel} disabled={busy}>Cancel</button>
       </p>
+      <Err error={err} />
+    </form>
+  );
+}
+
+function HintSetting({ quiz, quizId, editKey, onSaved }) {
+  const [val, setVal] = useState(String(quiz.hints_per_attempt ?? 3));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const [ok, setOk] = useState(null);
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true);
+    setErr(null);
+    setOk(null);
+    try {
+      const r = await api(`/quizzes/${quizId}/settings`, { method: 'PATCH', editKey, body: { hints_per_attempt: Number(val) } });
+      setOk(`Saved: ${r.hints_per_attempt} hints per attempt.`);
+      onSaved();
+    } catch (e2) {
+      setErr(e2);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form onSubmit={save} className="card">
+      <label htmlFor="hpa">Hints per attempt (0-5)</label>
+      <input id="hpa" type="number" min="0" max="5" step="1" value={val} onChange={(e) => setVal(e.target.value)} required />{' '}
+      <button type="submit" disabled={busy}>{busy ? 'Saving...' : 'Save'}</button>
+      <p className="meta">Applies to new attempts only; attempts already started keep their hints.</p>
+      {ok && <p className="ok" aria-live="polite">{ok}</p>}
       <Err error={err} />
     </form>
   );
