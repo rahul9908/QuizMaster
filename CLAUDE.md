@@ -29,8 +29,10 @@ Not configured yet; the user adds them to `.env` later. Everything must work in 
 ## Time budget
 3 hours of build time. Choose what matters, and record what was cut and why in the build log.
 
-## Open decisions (ask the user when reached)
-- Do hints reduce the score? Is the leaderboard total points or percentage?
-- First attempt counts, or best attempt?
-- Voice (xAI) now or later?
-- Source quote shown after answering (default) or before?
+## Decisions (user-approved)
+- Hints are free (no penalty), max 3 per player per quiz. Leaderboard = total correct answers.
+- Only the first attempt per player per quiz counts; max 2 attempts per IP per quiz.
+- Source location is shown before answering; the full quote is shown after.
+- Voice (xAI) later, not now.
+- The player picks the quizmaster when starting an attempt: The Archivist, Captain Quizbeard, or Professor Deadpan (default). The persona changes the intro, reactions and verdict only. Questions, options and hints are the same for everyone.
+- API contract: `docs/api.md` (approved v1).
