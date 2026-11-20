@@ -23,6 +23,11 @@ export function ToastHost() {
   );
 }
 
+// Label shown inside a card with the .ai-working glow (the glow itself is decorative CSS).
+export function Working({ text }) {
+  return <p className="ai-label" aria-live="polite"><Ico n="sparkles" size={16} />{text}</p>;
+}
+
 // Skeleton placeholder instead of "Loading...".
 export function Skel({ rows = 3, label = 'Loading' }) {
   return (

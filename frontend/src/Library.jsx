@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, findAttempt, getEditKey, regenErrorText, saveAttempt, saveEditKey } from './api.js';
 import { Err, NotFound } from './App.jsx';
 import Ico from './icons.jsx';
-import { Btn, Menu, Owner, Skel, Tip, toast } from './ui.jsx';
+import { Btn, Menu, Owner, Skel, Tip, Working, toast } from './ui.jsx';
 
 export default function Library({ user, health, onPlay, onEdit, onBoard }) {
   const [quizzes, setQuizzes] = useState(null);
@@ -66,13 +66,13 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
         )}
         <ul className="quizzes">
           {shown.map((q) => (
-            <li key={q.id} id={'quiz-' + q.id} className={'card' + (fresh === q.id ? ' fresh' : '')}>
+            <li key={q.id} id={'quiz-' + q.id} className={'card' + (fresh === q.id ? ' fresh' : '') + (q.status === 'processing' || q.regenerating ? ' ai-working' : '')}>
               {getEditKey(q.id) && <Owner className="corner" />}
               <h3>{q.title}</h3>
               <p className="meta">
                 {q.owner_username ? <>by <strong>{getEditKey(q.id) ? 'you' : q.owner_username}</strong> - </> : null}{q.source_filename} - {new Date(q.created_at).toLocaleDateString()}
               </p>
-              {q.status === 'processing' && <p className="status" aria-live="polite" title="The quizmaster is writing questions">Processing</p>}
+              {q.status === 'processing' && <><p className="status" title="The quizmaster is writing questions">Processing</p><Working text="AI is writing your quiz…" /></>}
               {q.status === 'failed' && <Failed quiz={q} user={user} onRetried={load} />}
               {q.status === 'ready' && (
                 <>
@@ -80,7 +80,7 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
                   <p className="meta">
                     {q.question_count} questions{q.ai_mode === 'stub' && ' - demo'}{q.version > 1 && ` - v${q.version}`}
                   </p>
-                  {q.regenerating && <p className="notice" aria-live="polite">Regenerating. Current version stays playable.</p>}
+                  {q.regenerating && <><p className="notice">Regenerating. Current version stays playable.</p><Working text="AI is regenerating…" /></>}
                   {q.last_regen_error && (
                     <p className="error">Regeneration failed: {regenErrorText(q.last_regen_error)}. Previous version is live.</p>
                   )}
@@ -244,7 +244,7 @@ function Upload({ user, onUploaded, health }) {
   }
 
   return (
-    <form onSubmit={submit} className="card upload">
+    <form onSubmit={submit} className={'card upload' + (busy ? ' ai-working' : '')}>
       <h2>Upload <Tip text="PDF or TXT, up to 10 MB. This browser becomes the quiz owner; clearing browser data loses edit access." /></h2>
       {health && !health.generation_available && (
         <p className="error">Can't generate quizzes now (AI unavailable or budget reached).</p>
@@ -261,6 +261,7 @@ function Upload({ user, onUploaded, health }) {
       <p>
         <Btn type="submit" variant="primary" icon="upload" disabled={busy || !file} title={!file ? 'Choose a file first' : undefined}>{busy ? 'Uploading...' : 'Upload'}</Btn>
       </p>
+      {busy && <Working text="Uploading…" />}
       <Err error={err} />
     </form>
   );
@@ -305,7 +306,7 @@ export function QuizPage({ quizId, user, onPlay, onLibrary }) {
   if (err && (err.status === 404 || err.code === 'QUIZ_NOT_FOUND'))
     return <NotFound title="Quiz not found" onLibrary={onLibrary} />;
   return (
-    <section className="card">
+    <section className={'card' + (quiz && (quiz.status === 'processing' || quiz.regenerating) ? ' ai-working' : '')}>
       <Err error={err} />
       {!quiz && !err && <Skel rows={3} label="Loading quiz" />}
       {quiz && (
@@ -316,7 +317,8 @@ export function QuizPage({ quizId, user, onPlay, onLibrary }) {
             {quiz.status === 'ready' && <>{quiz.question_count} questions</>}
             {quiz.hints_per_attempt != null && <> - {quiz.hints_per_attempt} hints</>}
           </p>
-          {quiz.status === 'processing' && <p className="status" aria-live="polite" title="This page updates by itself">Processing</p>}
+          {quiz.status === 'processing' && <><p className="status" title="This page updates by itself">Processing</p><Working text="AI is writing your quiz…" /></>}
+          {quiz.regenerating && <Working text="AI is regenerating…" />}
           {quiz.status === 'failed' && <Failed quiz={quiz} user={user} onRetried={() => setReload((n) => n + 1)} />}
           {quiz.status === 'ready' && <Start quiz={quiz} user={user} onPlay={onPlay} />}
         </>

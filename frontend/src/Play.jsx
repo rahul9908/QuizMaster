@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, getToken, locationText, markDone } from './api.js';
 import { Err } from './App.jsx';
-import { Btn, Skel } from './ui.jsx';
+import { Btn, Skel, Working } from './ui.jsx';
 
 export default function Play({ attemptId, onFinished, onLeave }) {
   const token = getToken(attemptId);
@@ -115,7 +115,7 @@ export default function Play({ attemptId, onFinished, onLeave }) {
         <Btn icon="back" onClick={onLeave}>Library</Btn>
       </section>
     );
-  if (!att) return <Skel rows={5} label="Loading quiz" />;
+  if (!att) return <section className="card ai-working"><Skel rows={5} label="Loading quiz" /><Working text="Starting your quiz…" /></section>;
 
   const q = att.questions[idx];
   const total = att.questions.length;

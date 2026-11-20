@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, getEditKey, locationText, regenErrorText } from './api.js';
 import { Err } from './App.jsx';
-import { Btn, Owner, Skel, Tip } from './ui.jsx';
+import { Btn, Owner, Skel, Tip, Working } from './ui.jsx';
 import { CopyLink } from './Library.jsx';
 
 const ISSUES = {
@@ -91,7 +91,7 @@ export default function Edit({ quizId, onBack }) {
   const locked = !!busy || regenerating;
 
   return (
-    <section>
+    <section className={regenerating || busy === 'all' ? 'ai-working' : undefined}>
       <p><Btn variant="ghost" icon="back" onClick={onBack}>Library</Btn></p>
       <div className="headrow"><h2>Edit{q ? `: ${q.title}` : ''}</h2><Owner /></div>
       <Err error={err} />
@@ -100,7 +100,8 @@ export default function Edit({ quizId, onBack }) {
       {q && (
         <>
           <p className="meta">Version {q.version} <Tip text="Edits never change existing scores; players mid-quiz keep their original questions." /></p>
-          {regenerating && <p className="notice" aria-live="polite">Regenerating. Editing is paused.</p>}
+          {regenerating && <p className="notice">Regenerating. Editing is paused.</p>}
+          {(regenerating || busy === 'all') && <Working text="AI is regenerating…" />}
           {q.last_regen_error && !regenerating && (
             <p className="error">Regeneration failed: {regenErrorText(q.last_regen_error)}. Previous version is live.</p>
           )}
@@ -125,7 +126,7 @@ export default function Edit({ quizId, onBack }) {
                   />
                 </li>
               ) : (
-                <li key={x.id} className="card">
+                <li key={x.id} className={'card' + (busy === x.id ? ' ai-working' : '')}>
                   <p><strong>{x.text}</strong></p>
                   <ul className="opts">
                     {x.options.map((o, i) => (
@@ -145,6 +146,7 @@ export default function Edit({ quizId, onBack }) {
                     </Btn>{' '}
                     <Btn icon="edit" disabled={locked} title={locked ? 'Busy' : undefined} onClick={() => { setErr(null); setNotice(null); setEditing(x.id); }}>Edit</Btn>
                   </p>
+                  {busy === x.id && <Working text="AI is regenerating…" />}
                 </li>
               ),
             )}
