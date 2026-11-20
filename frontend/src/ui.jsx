@@ -4,6 +4,20 @@ import Ico from './icons.jsx';
 // Toasts: any module calls toast('text'); <ToastHost/> (mounted once) shows it in an aria-live region.
 const bus = new EventTarget();
 export const toast = (text, ms = 3500) => bus.dispatchEvent(new CustomEvent('toast', { detail: { text, ms } }));
+// Soft light-blue glow around the whole screen while anything on the page is in the
+// "AI working" state (.ai-working). Decorative only; the in-card label carries the meaning.
+export function ScreenGlow() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const check = () => setOn(!!document.querySelector('.ai-working'));
+    check();
+    const mo = new MutationObserver(check);
+    mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+    return () => mo.disconnect();
+  }, []);
+  return <div className={'screen-glow' + (on ? ' on' : '')} aria-hidden="true" />;
+}
+
 export function ToastHost() {
   const [items, setItems] = useState([]);
   useEffect(() => {

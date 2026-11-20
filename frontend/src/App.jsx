@@ -6,7 +6,7 @@ import Edit from './Edit.jsx';
 import Bell from './Bell.jsx';
 import { QuizPage } from './Library.jsx';
 import Ico from './icons.jsx';
-import { Btn, Skel, Tip, ToastHost } from './ui.jsx';
+import { Btn, ScreenGlow, Skel, Tip, ToastHost } from './ui.jsx';
 
 const USER_KEY = 'qm_username';
 const CURRENT_KEY = 'qm_current_attempt';
@@ -113,6 +113,7 @@ export default function App() {
 
   return (
     <div className="shell">
+      <ScreenGlow />
       <aside className="side">
         <div className="brand"><Ico n="mark" size={30} /><span>The Quizmaster</span></div>
         {user && (
