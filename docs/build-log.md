@@ -379,3 +379,7 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Brief check found two gaps in "up to 3 hints per quiz": the owner could set up to 5, and every attempt got fresh hints. Now the setting is 0-3 and only the first attempt gets hints. The start response also reported the quiz's setting instead of the attempt's real allowance; fixed.
 - Verified: 254 tests (new: first-attempt-only ranking, hints per player per quiz); a fresh copy checked against the brief's points 01-04 end to end (1-page and 250-page PDFs, text, shared library, 5-10 questions with sources, scores following the username, overall board, 3 hints then refused, hints never naming the answer, a perfect replay not changing the ranking); chat, History and voice browser suites.
 
+## 2026-11-20T23:39Z - main session: only the budget you set limits spending; the app keeps working at the limit
+- User: the app must not stop when the limit is reached, and must follow the limit they set. The 25% daily cap (an extra limit of mine) is now off by default (`AI_DAILY_BUDGET_SHARE=1`); only `OPENROUTER_BUDGET_USD`/`XAI_BUDGET_USD` and the key's own reported limit apply. The daily cap stays available as an option.
+- Verified on a fresh copy, budget used up in the middle of a quiz (live mode, nearly empty budget): health ok, hints, answers, finish, score and leaderboard keep working, the chat answers from the document with no spend, the voice falls back to the browser, a new quiz is refused with "The AI budget is used up", $0 spent past the limit. 254 tests.
+

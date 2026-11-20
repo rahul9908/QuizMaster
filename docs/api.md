@@ -96,7 +96,7 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 | `REGENERATIONS_PER_IP` | `10/hour` | Owner regenerations per client IP across all quizzes; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations_ip"` |
 | `REGENERATIONS_PER_QUIZ` | `10/hour` | Owner regenerations (whole + single question) per quiz; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations"`. Budget guard also applies (503 `BUDGET_EXHAUSTED`) |
 | `REGENERATIONS_PER_IP_DAILY` | `30/day` | Owner regenerations per client IP per day; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations_daily"` |
-| `AI_DAILY_BUDGET_SHARE` | `0.25` | Share of each provider's budget that may be spent per UTC day, so one bad day can't drain it; `1` turns the daily cap off, `0` blocks all spending, a non-number falls back to `0.25`. When it binds, `BUDGET_EXHAUSTED` has `details.scope: "daily"` |
+| `AI_DAILY_BUDGET_SHARE` | `1` (off) | Optional share of each provider's budget that may be spent per UTC day (e.g. `0.25`); `1` = no daily cap, only the budget applies, `0` blocks all spending, a non-number falls back to `0.25`. When it binds, `BUDGET_EXHAUSTED` has `details.scope: "daily"` |
 | `CHAT_MESSAGES_PER_ATTEMPT` | `10` | Answered chat questions per finished attempt (nudges and outages don't count) |
 | `CHAT_RATE_LIMIT` / `CHAT_GLOBAL_LIMIT` | `60/hour` / `600/hour` | Chat messages per client IP / from all clients together |
 | `CHAT_MAX_TOKENS` / `CHAT_DEADLINE_S` | `1500` / `25` | Most output tokens per chat reply / seconds before a reply gives up (calm `unavailable` line) |

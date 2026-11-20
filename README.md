@@ -31,7 +31,7 @@ docker compose run --rm --no-deps backend python -m pytest -q
 
 Every setting is listed and explained in `.env.example`. The API contract is in `docs/api.md`, and a timestamped log of how it was built is in `docs/build-log.md`.
 
-> **Testing everything in one day?** By default at most 25% of each budget can be spent per UTC day (`AI_DAILY_BUDGET_SHARE=0.25`), so one bad day can't drain it. Set `AI_DAILY_BUDGET_SHARE=1` in `.env` to turn the daily cap off.
+> **When the budget runs out the app keeps running.** Only new AI spending stops: making and regenerating quizzes is refused with a clear message, while playing, hints, scores, leaderboards and the chat (answering from the document itself) keep working. The voice falls back to the browser's. The only spending limits are the budgets you set (and your key's own limit). An optional daily cap is available (`AI_DAILY_BUDGET_SHARE`, e.g. `0.25`).
 
 ## How it holds up
 

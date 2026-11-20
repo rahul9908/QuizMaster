@@ -79,10 +79,10 @@ def safety_margin() -> float:
 
 
 def daily_share() -> float:
-    """Share of each provider's budget that may be spent per UTC day (AI_DAILY_BUDGET_SHARE), so one
-    bad day can't drain everything. Fails closed: 0 = no spending today, junk or negative = the default
-    0.25 (with a warning), 1 or more = no daily cap."""
-    raw = os.environ.get("AI_DAILY_BUDGET_SHARE", "0.25")
+    """Optional share of each provider's budget that may be spent per UTC day (AI_DAILY_BUDGET_SHARE).
+    Off by default (1): the only limit is the budget the user set. 0 = no spending; junk or negative =
+    0.25 with a warning (the user asked for a cap, so don't silently drop it)."""
+    raw = os.environ.get("AI_DAILY_BUDGET_SHARE", "").strip() or "1"
     try:
         share = float(raw)
     except ValueError:
