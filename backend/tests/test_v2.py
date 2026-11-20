@@ -17,8 +17,8 @@ def ans(c, s, idx, choice):
                   json={"question_id": q["id"], "selected_index": choice})
 
 
-def play(c, qid, user, n_correct, ip="10.0.0.5", **kw):
-    s = start(c, qid, user, ip=ip, **kw).json()
+def play(c, qid, user, n_correct, ip="10.0.0.5", key=None, **kw):
+    s = start(c, qid, user, ip=ip, key=key, **kw).json()
     for i in range(n_correct):
         ans(c, s, i, i % 4)  # fake quiz: question i's correct index is i % 4
     return s
@@ -135,11 +135,11 @@ def test_uploader_detection(client):
                         headers={**owner(client), "X-Forwarded-For": "10.0.0.9"})
     wrong = client.post(f"/api/quizzes/{qid}/attempts", json={"username": "ownerkey"},
                         headers={"X-Edit-Key": "nope", "X-Forwarded-For": "10.0.0.9"})
-    same_ip = start(client, qid, "ownerip", ip="testclient")  # uploader_ip is the test peer
+    same_ip = start(client, qid, "ownerip", ip="testclient")  # same IP as the uploader, no key: counts
     assert keyed.status_code == wrong.status_code == same_ip.status_code == 201
     flags = {a["display_name"]: a["counts_for_leaderboard"] for a in client.get("/api/players/ownerkey").json()["attempts"]}
     assert flags == {"ownerkey": True, "ownerkey (2)": False, "ownerkey (3)": True}  # wrong key ignored
-    assert client.get("/api/players/ownerip").json()["attempts"][0]["counts_for_leaderboard"] is False
+    assert client.get("/api/players/ownerip").json()["attempts"][0]["counts_for_leaderboard"] is True
 
 
 # ------------------------------------------------------------ boards
@@ -161,7 +161,7 @@ def test_overall_best_prefers_fewer_hints_and_skips_uploader(client):
     s = play(client, qid, "hinty", 2)
     client.post(f"/api/attempts/{s['attempt_id']}/questions/{s['questions'][4]['id']}/hint", headers=tok(s))
     play(client, qid, "hinty", 2)
-    play(client, qid, "owner1", 5, ip="testclient")  # uploader IP: excluded
+    play(client, qid, "owner1", 5, key=owner(client)["X-Edit-Key"])  # uploader key: excluded
     entries = client.get("/api/leaderboard").json()["entries"]
     assert [e["username"] for e in entries] == ["hinty"] and entries[0]["total_correct"] == 2
 
@@ -174,7 +174,7 @@ def test_quiz_leaderboard_ranks_ties_uploader_and_hidden(client):
     c = play(client, qid, "ccc", 4)
     play(client, qid, "ccc", 4)                          # second attempt, same score
     start(client, qid, "ghost", ip="10.0.0.5")           # no answers, not finished: hidden
-    own = play(client, qid, "boss", 5, ip="testclient")  # uploader: listed, rank null, last
+    own = play(client, qid, "boss", 5, key=owner(client)["X-Edit-Key"])  # uploader: listed, rank null, last
     entries = client.get(f"/api/quizzes/{qid}/leaderboard").json()["entries"]
     got = [(e["rank"], e["display_name"]) for e in entries]
     assert got == [(1, "ccc"), (1, "ccc (2)"), (3, "aaa"), (4, "bbb"), (None, "boss")], got
@@ -575,3 +575,43 @@ def test_v1_database_migrates(tmp_path, make_client):
     # the unique constraint moved from (player, quiz) to (player, quiz, number)
     names = [r["name"] for r in conn.execute("PRAGMA index_list(attempts)")]
     assert names and conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_regenerate_rate_limit_per_ip(make_client):
+    c = make_client(REGENERATIONS_PER_IP="2/hour")
+    q1 = ready_quiz(c)  # separate quizzes: per-quiz limit can't be what trips
+    k1 = owner(c)
+    q2 = ready_quiz(c)
+    k2 = owner(c)
+    assert c.post(f"/api/quizzes/{q1}/regenerate", headers=k1).status_code == 202
+    _wait_regen(c, q1)
+    assert c.post(f"/api/quizzes/{q2}/regenerate", headers=k2).status_code == 202
+    _wait_regen(c, q2)
+    r = c.post(f"/api/quizzes/{q1}/regenerate", headers=k1)
+    assert r.status_code == 429 and r.json()["error"]["details"]["limit"] == "regenerations_ip"
+    qs = c.get(f"/api/quizzes/{q1}/edit", headers=k1).json()["questions"]
+    r = c.post(f"/api/quizzes/{q1}/questions/{qs[0]['id']}/regenerate", headers=k1)
+    assert r.status_code == 429 and r.json()["error"]["details"]["limit"] == "regenerations_ip"
+
+
+def test_regenerate_question_no_unused_content(client, fake_ai):
+    qid = ready_quiz(client)
+    qs = client.get(f"/api/quizzes/{qid}/edit", headers=owner(client)).json()["questions"]
+
+    def boom(*a, **k):
+        raise fake_ai.QuizGenerationError("no_unused_content", "none left")
+    fake_ai.regenerate_question = boom
+    r = client.post(f"/api/quizzes/{qid}/questions/{qs[0]['id']}/regenerate", headers=owner(client))
+    assert r.status_code == 409 and r.json()["error"]["code"] == "NO_UNUSED_CONTENT"
+
+
+def test_patch_duplicate_and_too_long(client):
+    qid = ready_quiz(client)
+    qs = client.get(f"/api/quizzes/{qid}/edit", headers=owner(client)).json()["questions"]
+    url = f"/api/quizzes/{qid}/questions/{qs[0]['id']}"
+    r = client.patch(url, headers=owner(client), json={"text": qs[1]["text"]})
+    assert r.status_code == 422 and "duplicate_question" in r.json()["error"]["details"]["issues"]
+    for f in ("text", "source_quote"):
+        r = client.patch(url, headers=owner(client), json={f: "x" * 6000})
+        assert r.status_code == 422 and r.json()["error"]["code"] == "INVALID_QUESTION"
+        assert r.json()["error"]["details"]["issues"] == ["too_long"]

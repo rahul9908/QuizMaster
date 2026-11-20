@@ -15,7 +15,7 @@ The frontend builds only against this file. Any API change updates this file in 
 Every non-2xx response, including validation errors and unhandled exceptions, has this shape. It never contains stack traces or provider error text.
 
 ```json
-{ "error": { "code": "HINT_LIMIT_REACHED", "message": "You have used all 3 hints for this quiz.", "details": {} } }
+{ "error": { "code": "HINT_LIMIT_REACHED", "message": "You have used all 3 hints for this attempt.", "details": {} } }
 ```
 
 `details` is optional. 429 responses also send a `Retry-After` header (seconds) and `details.retry_after_seconds`.
@@ -32,17 +32,18 @@ Every non-2xx response, including validation errors and unhandled exceptions, ha
 | 405 | `METHOD_NOT_ALLOWED` | Wrong HTTP method for a known route |
 | 408 | `REQUEST_TIMEOUT` | Upload body not fully received within `UPLOAD_TIMEOUT_S` |
 | 409 | `QUIZ_NOT_READY` | Quiz is `processing` or `failed`. `details.status` |
+| 409 | `NO_UNUSED_CONTENT` | Single-question regeneration: "No unused passages left in the document." |
 | 409 | `QUIZ_BUSY` | Owner edit/regeneration refused. `details.status`: `regenerating` (whole-quiz regeneration running) or `editing` (another question edit on this quiz is in flight; retry in a moment) |
 | 409 | `ATTEMPT_FINISHED` | Answer or hint after the attempt was finished |
 | 409 | `ALREADY_ANSWERED` | Question already answered in this attempt |
-| 409 | `HINT_LIMIT_REACHED` | 3 hints already used in this quiz |
+| 409 | `HINT_LIMIT_REACHED` | 3 hints already used in this attempt |
 | 409 | `QUESTION_ALREADY_ANSWERED` | Hint requested for an answered question |
 | 413 | `FILE_TOO_LARGE` | Upload exceeds `UPLOAD_MAX_MB` |
 | 415 | `FILE_REJECTED` | Unsupported type. `details.reason`: `bad_extension` |
 | 422 | `VALIDATION_ERROR` | Bad body/params. `details.fields`: `[{"field": "username", "issue": "..."}]` |
-| 422 | `INVALID_QUESTION` | Hand edit failed validation. `details.issues`: list of every problem found, from `quote_not_found`, `bad_options` (need 4 distinct non-empty), `bad_correct_index` (0-3), `hint_reveals_answer`, `bad_hints` (need 3 hints), `empty_text`, `too_long` |
+| 422 | `INVALID_QUESTION` | Hand edit failed validation. `details.issues`: list of every problem found, from `quote_not_found`, `bad_options` (need 4 distinct non-empty), `bad_correct_index` (0-3), `hint_reveals_answer`, `bad_hints` (need 3 hints), `empty_text`, `too_long` (also for an over-length `text`/`source_quote`), `duplicate_question` (same text or source quote as another current question) |
 | 422 | `INVALID_USERNAME` | Username fails normalization rules. `details.issue` |
-| 429 | `RATE_LIMITED` | Limit hit. `details.limit`: `uploads`, `players`, `attempt_starts`, `regenerations` (per quiz, not per IP) |
+| 429 | `RATE_LIMITED` | Limit hit. `details.limit`: `uploads`, `players`, `attempt_starts`, `regenerations` (per quiz), `regenerations_ip` (per client IP) |
 | 429 | `GENERATION_QUEUE_FULL` | Too many quizzes generating/queued |
 | 500 | `INTERNAL_ERROR` | Anything unexpected (logged server-side, generic message) |
 | 503 | `AI_UNAVAILABLE` | Provider down/timing out when a call is needed, or the AI module failed to load (then `/api/quizmasters`, upload, starting an attempt and the cost endpoints return this; `/api/health` still answers with `ai_mode: stub`, `generation_available: false`) |
@@ -80,7 +81,8 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 | `ATTEMPT_START_RATE_LIMIT` | `60/hour` | Attempt starts (`POST /quizzes/{id}/attempts`) per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "attempt_starts"` |
 | `MAX_CONCURRENT_GENERATIONS` | `2` | Quizzes generating at once |
 | `GENERATION_QUEUE_MAX` | `10` | Waiting uploads beyond that; more → 429 `GENERATION_QUEUE_FULL` |
-| `HINTS_PER_QUIZ` | `3` | Hints per player per quiz |
+| `HINTS_PER_QUIZ` | `3` | Hints per attempt (each attempt gets its own 3) |
+| `REGENERATIONS_PER_IP` | `10/hour` | Owner regenerations per client IP across all quizzes; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations_ip"` |
 | `REGENERATIONS_PER_QUIZ` | `10/hour` | Owner regenerations (whole + single question) per quiz; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations"`. Budget guard also applies (503 `BUDGET_EXHAUSTED`) |
 | `OPENROUTER_BUDGET_USD` | `1.00` | Local spend cap for OpenRouter (owned by ai-agent) |
 | `XAI_BUDGET_USD` | `0` | Local spend cap for xAI (voice not built) |
@@ -99,7 +101,7 @@ Client IP = the socket peer, or the last `X-Forwarded-For` entry when the peer i
 - **Attempt**: `POST /api/quizzes/{id}/attempts` returns `attempt_id` and a random `attempt_token` (shown once, stored server-side as a hash). Every answer, hint, finish and resume call must send header `X-Attempt-Token: <token>`. The frontend keeps it in `localStorage` keyed by attempt id. Knowing someone's username does not let you answer or spend hints in their attempt.
 - **Unlimited attempts** per player per quiz. Each gets `attempt_number` (1, 2, 3... per player per quiz, allocated in the insert transaction, DB `UNIQUE(player_id, quiz_id, attempt_number)`) and `display_name`: `rahul`, `rahul (2)`, `rahul (3)`. A lost token only loses that attempt; start a new one.
 - **Owner** = holder of the `edit_key` returned once by `POST /api/quizzes` (stored hashed; unrecoverable if lost). Sent as header `X-Edit-Key` on owner endpoints. Wrong/missing key -> 404 `QUIZ_NOT_FOUND`.
-- **Uploader attempts** (`X-Edit-Key` sent on attempt start, or client IP = `uploader_ip`) are flagged at start. They are listed everywhere but have `counts_for_leaderboard: false` and no rank.
+- **Uploader attempts** (a valid `X-Edit-Key` sent on attempt start; IP is never used, a wrong key is ignored) are flagged at start. They are listed everywhere but have `counts_for_leaderboard: false` and no rank.
 - **Scores survive edits.** Questions are immutable rows. An edit or regeneration inserts a new question row (new id) and marks the old one superseded; nothing is deleted. Each attempt snapshots its question ids at start and each answer stores `correct` at answer time, so past scores never change. An attempt in progress during an edit **keeps playing its original questions** (old rows keep their options, hints and quote; the answer key is never altered under a player). Only attempts started afterwards get the new version. (Choice for the user: the alternative is force-restarting in-progress attempts, which loses their progress.)
 
 ### Username rules
@@ -284,7 +286,7 @@ Request `{ "question_id": "qn_1", "selected_index": 1 }` (`selected_index` 0–3
 Errors: 404 `ATTEMPT_NOT_FOUND`, 404 `QUESTION_NOT_FOUND`, 409 `ALREADY_ANSWERED` (DB `UNIQUE(attempt_id, question_id)`), 409 `ATTEMPT_FINISHED`, 422 `VALIDATION_ERROR`.
 
 ### POST /api/attempts/{attempt_id}/questions/{question_id}/hint
-Header `X-Attempt-Token`. No body. Spends one hint and returns the **next** level (1 → 2 → 3, vague → specific) for that question only. Free (no score penalty). Spend and reveal happen in one transaction; the 3-per-quiz cap is enforced by a DB constraint, so concurrent requests can't exceed it.
+Header `X-Attempt-Token`. No body. Spends one hint and returns the **next** level (1 → 2 → 3, vague → specific) for that question only. Free (no score penalty). Spend and reveal happen in one transaction; the 3-per-attempt cap is enforced by a DB constraint, so concurrent requests can't exceed it.
 ```json
 200 { "question_id": "qn_2", "level": 1, "text": "Think about where the cell burns sugar.", "hints_remaining": 2 }
 ```
@@ -352,7 +354,7 @@ No body. Regenerates the whole quiz in the background (same queue and concurrenc
 On success `version` increments and new attempts get the new questions; on failure the old version stays and `last_regen_error` is set. Errors: 404 `QUIZ_NOT_FOUND`, 409 `QUIZ_BUSY` (already regenerating), 429 `RATE_LIMITED` (`regenerations`), 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`.
 
 ### POST /api/quizzes/{quiz_id}/questions/{question_id}/regenerate
-No body. Replaces one question (same document, new question; the old row is superseded). Synchronous (bounded by the AI deadline). Returns the new `QuestionFull` (new id, same `number`). Takes one generation slot while it runs (shared cap with uploads and whole regenerations). The avoid-list given to the AI is every current question's text and source quote. Errors: 404 `QUIZ_NOT_FOUND`, 404 `QUESTION_NOT_FOUND` (not a current question of this quiz), 409 `QUIZ_BUSY`, 429 `RATE_LIMITED`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`. A failed call leaves the question unchanged.
+No body. Replaces one question (same document, new question; the old row is superseded). Synchronous (bounded by the AI deadline). Returns the new `QuestionFull` (new id, same `number`). Takes one generation slot while it runs (shared cap with uploads and whole regenerations). The avoid-list given to the AI is every current question's text and source quote. Errors: 404 `QUIZ_NOT_FOUND`, 404 `QUESTION_NOT_FOUND` (not a current question of this quiz), 409 `QUIZ_BUSY`, 409 `NO_UNUSED_CONTENT`, 429 `RATE_LIMITED`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`. A failed call leaves the question unchanged.
 
 ### PATCH /api/quizzes/{quiz_id}/questions/{question_id}
 Hand edit. Any subset of `text`, `options`, `correct_index`, `hints`, `source_quote`; unspecified fields keep their values.

@@ -81,8 +81,10 @@ def fake_regenerate_question(quiz_id, path, source_type, avoid, filename=None, *
                     hints=[f"SECRET_HINT_R{i}_{lvl}" for lvl in (1, 2, 3)])
 
 
-def fake_validate_edit(path, source_type, q):
+def fake_validate_edit(path, source_type, q, **kw):
     codes = []
+    if any(o["text"] == q["text"] for o in kw.get("others", [])):
+        codes.append("duplicate_question")
     if q["source_quote"] not in open(path, encoding="utf-8").read():
         codes.append("quote_not_found")
     if len(set(q["options"])) != 4:
@@ -178,9 +180,11 @@ def owner(c):
     return {"X-Edit-Key": c.last_edit_key}
 
 
-def start(c, quiz_id, username, ip=None, **body):
+def start(c, quiz_id, username, ip=None, key=None, **body):
     headers = {"X-Forwarded-For": ip} if ip else {}
     assert c.post("/api/players", json={"username": username}, headers=headers).status_code in (200, 201)
+    if key:
+        headers["X-Edit-Key"] = key
     return c.post(f"/api/quizzes/{quiz_id}/attempts", json={"username": username, **body}, headers=headers)
 
 

@@ -679,7 +679,7 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
         player = conn.execute("SELECT id FROM players WHERE username=?", (name,)).fetchone()
         if not player:
             raise ApiError(404, "PLAYER_NOT_FOUND", "No player with that username.")
-        quiz = conn.execute("SELECT status, version, uploader_ip, edit_key_hash FROM quizzes WHERE id=?",
+        quiz = conn.execute("SELECT status, version, edit_key_hash FROM quizzes WHERE id=?",
                             (quiz_id,)).fetchone()
         if not quiz:
             raise ApiError(404, "QUIZ_NOT_FOUND", "Quiz not found.")
@@ -687,8 +687,7 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
             raise ApiError(409, "QUIZ_NOT_READY", "This quiz can't be played yet.", {"status": quiz["status"]})
         number = conn.execute("SELECT COALESCE(MAX(attempt_number), 0) + 1 FROM attempts "
                               "WHERE player_id=? AND quiz_id=?", (player["id"], quiz_id)).fetchone()[0]
-        is_uploader = key_matches(quiz["edit_key_hash"], edit_key) or (
-            quiz["uploader_ip"] is not None and quiz["uploader_ip"] == ip)  # wrong key: silently ignored
+        is_uploader = key_matches(quiz["edit_key_hash"], edit_key)  # wrong key: silently ignored
         conn.execute(
             "INSERT INTO attempts (id, player_id, quiz_id, quizmaster_id, token_hash, client_ip, "
             "hints_total, started_at, attempt_number, quiz_version, is_uploader) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
@@ -969,7 +968,8 @@ def regenerate_quiz(quiz_id: str, request: Request, conn=Depends(get_db), key: O
             question_edit_running = quiz_id in st.edit_busy
         if question_edit_running:
             raise busy("editing")
-        st.limiter.hit(f"regen:{quiz_id}", *st.settings.regen_rate, "regenerations")  # per quiz, not per IP
+        st.limiter.hit(f"regen:{quiz_id}", *st.settings.regen_rate, "regenerations")
+        st.limiter.hit(f"regen_ip:{client_ip(request)}", *st.settings.regen_ip_rate, "regenerations_ip")
         gen.submit(quiz_id, quiz["stored_path"], quiz["source_type"], regen=True)
     except BaseException:
         if claimed:
@@ -993,6 +993,7 @@ def regenerate_question(quiz_id: str, question_id: str, request: Request, conn=D
                            retry_after=30)
         try:
             st.limiter.hit(f"regen:{quiz_id}", *st.settings.regen_rate, "regenerations")
+            st.limiter.hit(f"regen_ip:{client_ip(request)}", *st.settings.regen_ip_rate, "regenerations_ip")
             cur = current_questions(conn, quiz_id)
             avoid = [r["text"] for r in cur] + [r["source_quote"] for r in cur]
             try:
@@ -1001,7 +1002,9 @@ def regenerate_question(quiz_id: str, question_id: str, request: Request, conn=D
             except ai.BudgetExhausted:
                 raise ApiError(503, "BUDGET_EXHAUSTED", "The AI budget is used up; no new work can be started.",
                                {"provider": "openrouter"})
-            except ai.QuizGenerationError:
+            except ai.QuizGenerationError as e:
+                if getattr(e, "failure_code", None) == "no_unused_content":
+                    raise ApiError(409, "NO_UNUSED_CONTENT", "No unused passages left in the document.")
                 raise ApiError(503, "AI_UNAVAILABLE", "Couldn't make a new question right now. Try again.")
         finally:
             st.gen.release()
@@ -1009,7 +1012,7 @@ def regenerate_question(quiz_id: str, question_id: str, request: Request, conn=D
 
 
 ISSUES = {"quote_not_found", "bad_options", "bad_correct_index", "hint_reveals_answer", "bad_hints",
-          "empty_text", "too_long"}
+          "empty_text", "too_long", "duplicate_question"}
 
 
 @api.patch("/quizzes/{quiz_id}/questions/{question_id}", response_model=QuestionFull)
@@ -1033,7 +1036,9 @@ def edit_question(quiz_id: str, question_id: str, body: QuestionPatch, request: 
                                            ("hints", [h["text"] for h in cur["hints"]]))):
             return cur  # nothing really changed: no new row, no churn
         try:
-            new = ai.validate_edit(quiz["stored_path"], quiz["source_type"], merged)
+            others = [{"text": r["text"], "source_quote": r["source_quote"]}
+                      for r in current_questions(conn, quiz_id) if r["id"] != question_id]
+            new = ai.validate_edit(quiz["stored_path"], quiz["source_type"], merged, others=others)
         except ai.InvalidQuestion as e:
             issues = [c for c in e.codes if c in ISSUES] or ["bad_options"]
             raise ApiError(422, "INVALID_QUESTION", "That edit isn't valid.", {"issues": issues})
@@ -1134,7 +1139,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return _err(e.status, e.code, e.message, e.details, e.headers)
 
     @app.exception_handler(RequestValidationError)
-    async def _validation(_, e: RequestValidationError):
+    async def _validation(req, e: RequestValidationError):
+        if req.method == "PATCH" and any(err["type"] == "string_too_long" and err["loc"][-1] in ("text", "source_quote")
+                                         for err in e.errors()):
+            return _err(422, "INVALID_QUESTION", "That edit isn't valid.", {"issues": ["too_long"]})
         fields = [{"field": ".".join(str(p) for p in err["loc"] if p not in ("body", "query", "path", "header"))
                    or "body", "issue": err["msg"]} for err in e.errors()]
         return _err(422, "VALIDATION_ERROR", "Invalid request.", {"fields": fields})

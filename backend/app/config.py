@@ -24,6 +24,7 @@ class Settings:
     generation_queue_max: int
     hints_per_quiz: int
     regen_rate: tuple[int, int]
+    regen_ip_rate: tuple[int, int]
     trusted_proxies: tuple[str, ...]
     upload_timeout_s: float = 60.0
 
@@ -49,6 +50,7 @@ def load_settings() -> Settings:
         generation_queue_max=max(0, int(env("GENERATION_QUEUE_MAX", "10"))),
         hints_per_quiz=int(env("HINTS_PER_QUIZ", "3")),
         regen_rate=parse_rate(env("REGENERATIONS_PER_QUIZ", "10/hour")),
+        regen_ip_rate=parse_rate(env("REGENERATIONS_PER_IP", "10/hour")),
         upload_timeout_s=float(env("UPLOAD_TIMEOUT_S", "60")),
         trusted_proxies=tuple(p.strip() for p in env("TRUSTED_PROXIES", "").split(",") if p.strip()),
     )

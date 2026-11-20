@@ -389,12 +389,12 @@ def test_queue_full_after_receive_leaves_no_row_or_file(make_client, fake_ai, tm
     assert len(list((tmp_path / "uploads").iterdir())) == 1
 
 
-def test_uploader_ip_attempts_excluded_from_leaderboard(make_client):
+def test_uploader_key_attempts_excluded_from_leaderboard(make_client):
     c = make_client()
     r = upload_txt(c, ip="10.7.7.7")
     qid = wait_quiz(c, r.json()["id"])["id"]
-    for user, ip in (("owner", "10.7.7.7"), ("guest", "10.8.8.8")):
-        s = start(c, qid, user, ip=ip).json()
+    for user, ip, key in (("owner", "10.7.7.7", r.json()["edit_key"]), ("guest", "10.7.7.7", None)):
+        s = start(c, qid, user, ip=ip, key=key).json()
         q = s["questions"][0]
         c.post(f"/api/attempts/{s['attempt_id']}/answers", headers=tok(s),
                json={"question_id": q["id"], "selected_index": 0})

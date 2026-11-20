@@ -38,7 +38,7 @@ Not configured yet; the user adds them to `.env` later. Everything must work in 
   - Edits never delete scores. Only a re-upload (a new quiz) starts a fresh per-quiz leaderboard.
   - The uploader gets a stats panel: attempts, average score, hardest questions, hint use, cost.
 - Superseded: "only the first attempt counts" and "max 2 attempts per IP per quiz".
-- A quiz never counts toward the leaderboard for players whose attempt came from the IP that uploaded it (`uploader_ip` stored on the quiz).
+- The uploader is detected by edit key only (the browser holding it). Their attempts are shown but never ranked. Changed from the IP rule after security review 2: on one machine everyone shares an IP.
 - Source location is shown before answering; the full quote is shown after.
 - Voice (xAI) later, not now.
 - The player picks the quizmaster when starting an attempt: The Archivist, Captain Quizbeard, or Professor Deadpan (default). The persona changes the intro, reactions and verdict only. Questions, options and hints are the same for everyone.
