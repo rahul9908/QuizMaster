@@ -6,61 +6,130 @@ const BASE = import.meta.env.VITE_API_BASE || '/api';
 
 // ---------------------------------------------------------------- voice
 
-// Speaks quizmaster lines through POST /api/quizzes/{id}/speech (xAI voice, cached server-side)
-// and measures loudness while it plays so the character's mouth can move with the voice.
-// No voice (no key, budget used up, provider down, muted) simply means silence: text and
-// animation still work.
+// Free stand-in voice: the browser's own speech engine (no key, no cost, no extra service for
+// the app). Used while the xAI voice is off (no XAI_API_KEY, or XAI_BUDGET_USD=0) and when xAI
+// fails mid-quiz. Once /api/health reports voice_available, xAI takes over with no code change.
+const synth = window.speechSynthesis || null;
+synth?.getVoices(); // Chrome loads its voice list lazily; start now so it's ready for the first line
+
+// Per quizmaster, the first listed voice the browser has wins (its "Natural" version when there
+// is one), else any English voice. The names cover Edge's natural voices, Chrome's Google voices
+// and the stock Windows and macOS voices.
+const BROWSER = {
+  archivist: { pitch: 0.95, rate: 0.92, names: ['Sonia', 'Libby', 'Aria', 'Jenny', 'UK English Female', 'Moira', 'Samantha', 'Zira'] },
+  quizbeard: { pitch: 0.85, rate: 1.05, names: ['Ryan', 'Thomas', 'Guy', 'UK English Male', 'Daniel', 'David'] },
+  deadpan: { pitch: 0.9, rate: 0.9, names: ['Christopher', 'Andrew', 'Eric', 'Mark', 'Fred', 'Alex'] },
+};
+
+function browserVoice(names) {
+  const en = synth.getVoices().filter((v) => /^en/i.test(v.lang));
+  for (const n of names) {
+    const hits = en.filter((v) => new RegExp(`\\b${n}\\b`).test(v.name));
+    if (hits.length) return hits.find((v) => /natural/i.test(v.name)) || hits[0];
+  }
+  return en[0] || null;
+}
+
+// Speaks quizmaster lines and moves the character's mouth while it talks: the xAI voice through
+// POST /api/quizzes/{id}/speech (cached server-side, budget-guarded) when the backend has it,
+// otherwise the browser voice above. Muted, or no speech support at all, means silence; text
+// and animation never depend on the voice.
 export function useVoice(quizId, persona) {
   const [muted, setMuted] = useState(() => { try { return localStorage.getItem('qm_voice_muted') === '1'; } catch { return false; } });
-  const [available, setAvailable] = useState(false);
+  const [mode, setMode] = useState(null); // 'xai' | 'browser' | null; known once /health answers
   const [level, setLevel] = useState(0); // 0..1 mouth opening
   const [speaking, setSpeaking] = useState(false);
   const urls = useRef(new Map());
-  const audio = useRef(null);
+  const cur = useRef(null); // the Audio element or utterance playing now
+  const seq = useRef(0); // bumped by every speak and stop, so a reply that arrives late is dropped
+  const xaiDown = useRef(false);
   const ctx = useRef(null);
   const raf = useRef(0);
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
 
   useEffect(() => {
-    api('/health').then((h) => setAvailable(!!h.voice_available)).catch(() => {});
+    const fallback = synth ? 'browser' : null;
+    api('/health').then((h) => setMode(h.voice_available ? 'xai' : fallback)).catch(() => setMode(fallback));
     return () => { stop(); urls.current.forEach((u) => URL.revokeObjectURL(u)); };
   }, []);
 
   const stop = useCallback(() => {
+    seq.current++;
     cancelAnimationFrame(raf.current);
-    if (audio.current) { audio.current.pause(); audio.current = null; }
+    const c = cur.current;
+    cur.current = null;
+    if (c instanceof HTMLMediaElement) c.pause();
+    else if (c) synth.cancel();
     setLevel(0);
     setSpeaking(false);
   }, []);
 
+  // Browser voice: its audio can't be measured, so the mouth moves at a syllable-like rhythm.
+  function sayInBrowser(text, mood) {
+    const s = BROWSER[persona] || BROWSER.deadpan;
+    const u = new SpeechSynthesisUtterance(text);
+    u.voice = browserVoice(s.names);
+    u.lang = u.voice?.lang || 'en-US';
+    u.pitch = s.pitch + (mood === 'happy' ? 0.1 : mood === 'sad' ? -0.08 : 0);
+    u.rate = s.rate + (mood === 'happy' ? 0.05 : mood === 'sad' ? -0.06 : 0);
+    const end = () => { if (cur.current === u) stop(); };
+    u.onend = end;
+    u.onerror = end;
+    u.onstart = () => {
+      if (cur.current !== u) return;
+      const t0 = performance.now();
+      const tick = (now) => {
+        const t = (now - t0) / 1000;
+        setLevel(0.12 + 0.5 * Math.abs(Math.sin(t * Math.PI * 4.2)) * (0.75 + 0.25 * Math.sin(t * 2.1)));
+        raf.current = requestAnimationFrame(tick);
+      };
+      raf.current = requestAnimationFrame(tick);
+    };
+    cur.current = u;
+    setSpeaking(true);
+    synth.speak(u);
+  }
+
   const speak = useCallback(async (text, mood = 'neutral') => {
-    if (!text || !quizId || !persona || mutedRef.current || !available) return;
+    if (!text || !quizId || !persona || !mode || mutedRef.current) return;
     stop();
-    const key = `${mood}|${text}`;
-    let url = urls.current.get(key);
-    if (!url) {
-      try {
-        const res = await fetch(`${BASE}/quizzes/${encodeURIComponent(quizId)}/speech`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ persona_id: persona, text, mood }),
-        });
-        if (res.status !== 200) return; // 204 = no voice right now; stay silent
-        url = URL.createObjectURL(await res.blob());
-        urls.current.set(key, url);
-      } catch {
-        return;
+    const my = seq.current;
+    if (mode === 'xai' && !xaiDown.current) {
+      const key = `${mood}|${text}`;
+      let url = urls.current.get(key);
+      if (!url) {
+        try {
+          const res = await fetch(`${BASE}/quizzes/${encodeURIComponent(quizId)}/speech`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ persona_id: persona, text, mood }),
+            signal: AbortSignal.timeout(8000),
+          });
+          if (res.status === 200) {
+            url = URL.createObjectURL(await res.blob());
+            urls.current.set(key, url);
+          }
+        } catch {
+          /* timeout or offline */
+        }
       }
+      if (my !== seq.current || mutedRef.current) return; // stopped, muted or replaced meanwhile
+      if (url) return playAudio(url);
+      xaiDown.current = true; // 204 (no key, budget used, provider down), error or timeout: browser voice from now on
     }
-    if (mutedRef.current) return;
+    if (synth) sayInBrowser(text, mood);
+  }, [quizId, persona, mode, stop]);
+
+  // xAI audio: the mouth follows its measured loudness.
+  function playAudio(url) {
     const el = new Audio(url);
-    audio.current = el;
+    cur.current = el;
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) {
         ctx.current = ctx.current || new AC();
-        if (ctx.current.state === 'suspended') await ctx.current.resume();
+        if (ctx.current.state === 'suspended') ctx.current.resume();
         const src = ctx.current.createMediaElementSource(el);
         const an = ctx.current.createAnalyser();
         an.fftSize = 512;
@@ -80,13 +149,14 @@ export function useVoice(quizId, persona) {
         tick();
       }
     } catch {
-      /* analyser unavailable: audio still plays, mouth uses a simple flap below */
+      /* no analyser: the audio still plays */
     }
-    el.onended = stop;
-    el.onerror = stop;
+    const end = () => { if (cur.current === el) stop(); };
+    el.onended = end;
+    el.onerror = end;
     setSpeaking(true);
-    el.play().catch(stop);
-  }, [quizId, persona, available, stop]);
+    el.play().catch(end);
+  }
 
   function toggleMute() {
     const next = !muted;
@@ -95,7 +165,7 @@ export function useVoice(quizId, persona) {
     if (next) stop();
   }
 
-  return { speak, stop, level, speaking, muted, toggleMute, available };
+  return { speak, stop, level, speaking, muted, toggleMute, available: !!mode };
 }
 
 export function VoiceToggle({ voice }) {

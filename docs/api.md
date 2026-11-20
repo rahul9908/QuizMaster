@@ -477,7 +477,7 @@ The quizmaster's voice for one line (xAI text-to-speech). Body:
 ```
 `mood` is optional: `happy | sad | neutral` (adds a light vocal cue such as a chuckle or a sigh).
 - `200` `audio/mpeg`: the MP3.
-- `204` (empty): no voice right now (no xAI key, voice budget used up, provider unreachable). The UI stays silent; play is unaffected.
+- `204` (empty): no voice right now (no xAI key, voice budget used up, provider unreachable). The UI switches to the browser's built-in voice (free, client-side) for the rest of the page; play is unaffected. When `GET /api/health` reports `voice_available: false` the UI uses the browser voice from the start and never calls this endpoint.
 - `422 VALIDATION_ERROR`: `text` is not one of this quiz's own lines for that persona (intro, a reaction, or a verdict). Arbitrary text is refused, so the endpoint cannot be used to synthesize anything on the app's budget. These lines never contain answers.
 - `404 QUIZ_NOT_FOUND`, `429 RATE_LIMITED` (`details.limit: "speech"`, `SPEECH_RATE_LIMIT`, default `300/hour` per IP).
 
