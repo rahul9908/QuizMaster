@@ -15,11 +15,12 @@ const parsePath = () => {
   if (m) return { name: 'quiz', quizId: decodeURIComponent(m[1]) };
   if (/^\/leaderboard\/?$/.test(window.location.pathname))
     return { name: 'leaderboard', quizId: new URLSearchParams(window.location.search).get('quiz') || '' };
-  return { name: 'library' };
+  if (window.location.pathname === '/') return { name: 'library' };
+  return { name: 'notfound' };
 };
 
 export function Err({ error }) {
-  return error ? <p className="error" role="alert">{errorText(error)}</p> : null;
+  return error ? <p className="error" role="alert" aria-live="polite">{errorText(error)}</p> : null;
 }
 
 export default function App() {
@@ -83,7 +84,7 @@ export default function App() {
   }
 
   let body;
-  if (checking) body = <p>Loading...</p>;
+  if (checking) body = <p role="status">Loading...</p>;
   else if (!user) body = <Login onLogin={login} initialError={restoreErr} />;
   else if (view.name === 'play')
     body = (
@@ -99,6 +100,8 @@ export default function App() {
     );
   else if (view.name === 'quiz')
     body = <QuizPage key={view.quizId} quizId={view.quizId} user={user} onPlay={play} onLibrary={() => go('library')} />;
+  else if (view.name === 'notfound')
+    body = <NotFound title="Page not found" onLibrary={() => go('library')} />;
   else if (view.name === 'results') body = <Results result={view.result} go={go} />;
   else if (view.name === 'edit') body = <Edit key={view.quizId} quizId={view.quizId} onBack={() => go('library')} />;
   else if (view.name === 'leaderboard') body = <Leaderboard user={user} quizId={view.quizId || ''} onSelect={(id) => setView({ name: 'leaderboard', quizId: id })} />;
@@ -126,7 +129,38 @@ export default function App() {
       {health?.ai_mode === 'stub' && <p className="notice">Demo mode (no AI key): questions are generated without AI.</p>}
       {healthErr && <p className="error" role="alert">Server health check failed: {errorText(healthErr)}</p>}
       <main>{body}</main>
+      <Footer />
     </>
+  );
+}
+
+export function NotFound({ title, onLibrary }) {
+  return (
+    <section className="card">
+      <h2>{title}</h2>
+      <p>The link may be mistyped, or the quiz may have been removed.</p>
+      <button type="button" onClick={onLibrary}>Back to library</button>
+    </section>
+  );
+}
+
+function Footer() {
+  const [health, setHealth] = useState(null);
+  const [costs, setCosts] = useState(null);
+  useEffect(() => {
+    api('/health').then(setHealth, () => {});
+    api('/costs').then(setCosts, () => {});
+  }, []);
+  const spent = costs?.providers?.reduce((n, p) => n + p.spent_usd, 0);
+  const budget = costs?.providers?.reduce((n, p) => n + p.budget_usd, 0);
+  return (
+    <footer className="site">
+      <p>
+        AI mode: {health ? (health.ai_mode === 'live' ? 'live' : 'demo (no AI key)') : 'unknown'}
+        {spent != null && <> | AI spend ${spent.toFixed(2)} of ${budget.toFixed(2)} budget</>}
+      </p>
+      <p>Each upload becomes a quiz in a shared library.</p>
+    </footer>
   );
 }
 
@@ -212,9 +246,9 @@ function Leaderboard({ user, quizId, onSelect }) {
       {!quizId && <p>Total correct answers across all quizzes, counting your best attempt per quiz. Uploaders of a quiz are not ranked on it.</p>}
       <Err error={err} />
       {!data && !err && <p>Loading...</p>}
-      {data && data.entries.length === 0 && <p>{quizId ? 'No finished or started attempts yet.' : 'No scores yet.'}</p>}
+      {data && data.entries.length === 0 && <p>{quizId ? 'No attempts on this quiz yet.' : 'No scores yet.'} Play a quiz from the library to get on the board.</p>}
       {data && data.entries.length > 0 && (quizId ? <QuizTable entries={data.entries} mine={user} /> : (
-        <table>
+        <div className="scroll"><table>
           <thead>
             <tr><th>Rank</th><th>Player</th><th>Correct</th><th>Quizzes played</th><th>Attempts</th></tr>
           </thead>
@@ -225,7 +259,7 @@ function Leaderboard({ user, quizId, onSelect }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       ))}
     </section>
   );
@@ -248,9 +282,9 @@ function History({ user, onPlay }) {
             {data.total_correct} correct answers over {data.quizzes_played} quizzes.
           </p>
           {data.attempts.length === 0 ? (
-            <p>No quizzes played yet.</p>
+            <p>No quizzes played yet. Pick one in the library to start.</p>
           ) : (
-            <table>
+            <div className="scroll"><table>
               <thead>
                 <tr><th>Quiz</th><th>Attempt</th><th>Score</th><th>Hints</th><th>Status</th><th>Started</th><th></th></tr>
               </thead>
@@ -278,7 +312,7 @@ function History({ user, onPlay }) {
                   );
                 })}
               </tbody>
-            </table>
+            </table></div>
           )}
         </>
       )}
@@ -297,7 +331,7 @@ function QuizBoard({ quizId, mine }) {
       <h3>Leaderboard for this quiz</h3>
       <Err error={err} />
       {!data && !err && <p>Loading...</p>}
-      {data && data.entries.length === 0 && <p>No finished or started attempts yet.</p>}
+      {data && data.entries.length === 0 && <p>No attempts on this quiz yet.</p>}
       {data && data.entries.length > 0 && <QuizTable entries={data.entries} mine={mine} />}
     </section>
   );
@@ -306,7 +340,7 @@ function QuizBoard({ quizId, mine }) {
 function QuizTable({ entries, mine }) {
   return (
     <>
-        <table>
+        <div className="scroll"><table>
           <thead>
             <tr><th>Rank</th><th>Player</th><th>Correct</th><th>Hints</th></tr>
           </thead>
@@ -320,7 +354,7 @@ function QuizTable({ entries, mine }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
     </>
   );
 }

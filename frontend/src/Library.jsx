@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, findAttempt, getEditKey, regenErrorText, saveAttempt, saveEditKey } from './api.js';
-import { Err } from './App.jsx';
+import { Err, NotFound } from './App.jsx';
 
 export default function Library({ user, health, onPlay, onEdit, onBoard }) {
   const [quizzes, setQuizzes] = useState(null);
@@ -31,12 +31,13 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
 
   return (
     <>
+      <HowItWorks />
       <Upload onUploaded={load} health={health} />
       <section>
         <h2>Library</h2>
         <Err error={err} />
         {!quizzes && !err && <p>Loading...</p>}
-        {quizzes && quizzes.length === 0 && <p>No quizzes yet. Upload a document to make one.</p>}
+        {quizzes && quizzes.length === 0 && <p>No quizzes yet. Upload a PDF or TXT file above to make the first one.</p>}
         <ul className="quizzes">
           {quizzes?.map((q) => (
             <li key={q.id} className="card">
@@ -74,6 +75,22 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
         </ul>
       </section>
     </>
+  );
+}
+
+const HOW_KEY = 'qm_howto_closed';
+function HowItWorks() {
+  const [open, setOpen] = useState(() => !localStorage.getItem(HOW_KEY));
+  return (
+    <details className="card" open={open}
+      onToggle={(e) => { setOpen(e.target.open); if (e.target.open) localStorage.removeItem(HOW_KEY); else localStorage.setItem(HOW_KEY, '1'); }}>
+      <summary>How it works</summary>
+      <ol>
+        <li>Upload a PDF or TXT file.</li>
+        <li>The AI quizmaster writes 5-10 questions from it.</li>
+        <li>Play, use up to 3 hints, and climb the leaderboard.</li>
+      </ol>
+    </details>
   );
 }
 
@@ -124,7 +141,7 @@ function Failed({ quiz, user, onRetried }) {
   }
   return (
     <>
-      <p className="status failed">Failed: {quiz.failure_reason || quiz.failure_code || 'unknown reason'}. This quiz cannot be played.</p>
+      <p className="status failed">Failed: {(quiz.failure_reason || quiz.failure_code || 'unknown reason').replace(/\.+$/, '')}. This quiz cannot be played.</p>
       {!owner && !(quiz.retryable && user) && <p className="meta">Only the uploader can retry.</p>}
       {!owner && quiz.retryable && user && !asked && (
         <p><button type="button" onClick={ask} disabled={busy}>{busy ? 'Sending...' : 'Ask the owner to retry'}</button></p>
@@ -253,6 +270,8 @@ export function QuizPage({ quizId, user, onPlay, onLibrary }) {
     return () => { stop = true; clearTimeout(timer); };
   }, [quizId, reload]);
 
+  if (err && (err.status === 404 || err.code === 'QUIZ_NOT_FOUND'))
+    return <NotFound title="This quiz doesn't exist" onLibrary={onLibrary} />;
   return (
     <section className="card">
       <Err error={err} />

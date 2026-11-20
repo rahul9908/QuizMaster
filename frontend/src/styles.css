@@ -70,3 +70,11 @@ textarea, .optrow input:not([type="radio"]) { font: inherit; width: 100%; paddin
 .bell .panel ul { list-style: none; margin: 0; padding: 0; }
 .bell .panel li { border-bottom: 1px solid #ddd; padding: 0.4rem 0; }
 .bell .panel p { margin: 0.2rem 0; }
+
+.scroll { overflow-x: auto; max-width: 100%; }
+details summary { cursor: pointer; font-weight: 600; }
+footer.site { margin-top: 2rem; border-top: 1px solid #ddd; color: #555; font-size: 0.9rem; }
+footer.site p { margin: 0.25rem 0; }
+input[type="file"], select { max-width: 100%; }
+body { overflow-wrap: anywhere; }
+@media (max-width: 480px) { .bell .panel { position: fixed; left: 0.5rem; right: 0.5rem; width: auto; } }

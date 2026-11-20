@@ -85,7 +85,7 @@ export default function Bell({ viewKey, onEdit, onBoard }) {
       {open && (
         <div className="panel" role="region" aria-label="Notifications">
           {err && <p className="error" role="alert">{errorText(err)}</p>}
-          {items.length === 0 && !err && <p>No notifications yet.</p>}
+          {items.length === 0 && !err && <p>No notifications yet. They appear when someone plays or asks you to retry a quiz you uploaded.</p>}
           <ul>
             {items.map((n) => {
               const r = retry[n.quiz_id];
