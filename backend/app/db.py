@@ -32,6 +32,15 @@ ATTEMPTS_DDL = """CREATE TABLE {t} (
     UNIQUE (player_id, quiz_id, attempt_number)
 )"""
 
+CHAT_DDL = """CREATE TABLE IF NOT EXISTS chat_messages (  -- the quizmaster's replies after a quiz (the player's text isn't kept)
+    id         INTEGER PRIMARY KEY,
+    attempt_id TEXT NOT NULL REFERENCES attempts(id),
+    reply      TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('answer', 'off_topic', 'unavailable', 'pending')),
+    created_at TEXT NOT NULL,
+    counted    INTEGER NOT NULL DEFAULT 1  -- 1 = a paid call (or one in flight): uses the per-attempt cap
+);"""
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS players (
     id          INTEGER PRIMARY KEY,
@@ -118,17 +127,10 @@ CREATE TABLE IF NOT EXISTS notifications (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS notifications_quiz ON notifications (quiz_id, id);
-CREATE TABLE IF NOT EXISTS chat_messages (  -- the quizmaster's replies after a quiz (the player's text isn't kept)
-    id         INTEGER PRIMARY KEY,
-    attempt_id TEXT NOT NULL REFERENCES attempts(id),
-    reply      TEXT NOT NULL,
-    kind       TEXT NOT NULL CHECK (kind IN ('answer', 'off_topic', 'unavailable', 'pending')),
-    created_at TEXT NOT NULL,
-    counted    INTEGER NOT NULL DEFAULT 1  -- 1 = a paid call (or one in flight): uses the per-attempt cap
-);
+{CHAT_DDL}
 CREATE INDEX IF NOT EXISTS chat_attempt ON chat_messages (attempt_id);
 """
-SCHEMA = SCHEMA.replace("{QUESTIONS_DDL}", QUESTIONS_DDL.format(t="IF NOT EXISTS questions") + ";").replace("{ATTEMPTS_DDL}", ATTEMPTS_DDL.format(t="IF NOT EXISTS attempts") + ";")
+SCHEMA = SCHEMA.replace("{QUESTIONS_DDL}", QUESTIONS_DDL.format(t="IF NOT EXISTS questions") + ";").replace("{ATTEMPTS_DDL}", ATTEMPTS_DDL.format(t="IF NOT EXISTS attempts") + ";").replace("{CHAT_DDL}", CHAT_DDL)
 
 
 def now() -> str:
@@ -200,6 +202,14 @@ def _migrate(conn, default_hints: int) -> None:
                 "FROM attempts a JOIN quizzes q ON q.id = a.quiz_id")
             conn.execute("DROP TABLE attempts")
             conn.execute("ALTER TABLE attempts_new RENAME TO attempts")
+        # First chat version: no `counted` column and no 'pending' kind. Rebuild it (SQLite can't change a CHECK).
+        if _cols(conn, "chat_messages") and "counted" not in _cols(conn, "chat_messages"):
+            conn.execute("ALTER TABLE chat_messages RENAME TO chat_messages_old")
+            conn.execute("DROP INDEX IF EXISTS chat_attempt")
+            conn.execute(CHAT_DDL)
+            conn.execute("INSERT INTO chat_messages (id, attempt_id, reply, kind, created_at, counted) "
+                         "SELECT id, attempt_id, reply, kind, created_at, kind = 'answer' FROM chat_messages_old")
+            conn.execute("DROP TABLE chat_messages_old")
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")

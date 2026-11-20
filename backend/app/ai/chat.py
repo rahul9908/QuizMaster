@@ -14,7 +14,7 @@ import time
 
 from . import budget, ingest, llm
 from .generate import ai_mode
-from .models import QuizGenerationError
+from .models import BudgetExhausted, QuizGenerationError
 from .persona import PERSONAS, VOICES
 from .validate import INJECT
 
@@ -218,7 +218,7 @@ PERFORMANCE = re.compile(r"\b(wrong|mistakes?|miss(?:ed|es)?|score|scored|how di
 QNUM = re.compile(r"\b(?:question|q)\s*#?(\d{1,2})\b", re.I)
 
 
-def _results_reply(quiz_id, persona, lines, message, results, question, quiz_path, source_type):
+def _results_reply(quiz_id, persona, lines, message, results, question, quiz_path, source_type, stub):
     results = list(results)[:10]
     focus = None
     m = QNUM.search(message)
@@ -228,7 +228,7 @@ def _results_reply(quiz_id, persona, lines, message, results, question, quiz_pat
     missed = [r for r in results if not r["is_correct"]]
     right = len(results) - len(missed)
     where = lambda r: _label(r["location"])
-    if ai_mode() == "stub":
+    if stub:
         text = f"You got {right} of {len(results)}."
         if missed:
             names = [f"Q{r['number']} ({where(r)})" for r in missed]
@@ -237,7 +237,7 @@ def _results_reply(quiz_id, persona, lines, message, results, question, quiz_pat
             text += " No misses."
         pick = focus or (missed[0] if missed else None)
         if pick:
-            extra = f" Q{pick['number']}'s answer is {pick['correct']}."
+            extra = f" Q{pick['number']}'s answer is {pick['correct'].rstrip('. ')}."
             if not INJECT.search(extra):
                 text += extra
         return _result(text, "answer", [r["location"] for r in missed[:3]], False)
@@ -278,22 +278,37 @@ def _result(reply: str, kind: str, sources: list, paid: bool) -> dict:
 
 def reply(quiz_id: str, persona: str, path: str, source_type: str, message: str,
           question: dict | None = None, results: list[dict] | None = None) -> dict:
+    """See _reply. When the AI can't answer (provider down, rate-limited, budget used up, unusable reply),
+    answer from the stored data instead (the document's own sentences, the correct answer, the results)
+    rather than a "try again" line. `paid` stays True when a call was attempted."""
+    args = (quiz_id, persona, path, source_type, message, question, results)
+    try:
+        return _reply(*args, stub=ai_mode() == "stub")
+    except QuizGenerationError as e:  # BudgetExhausted is one too
+        log.warning("chat falling back to the document: %s", getattr(e, "failure_code", "error"))
+        out = _reply(*args, stub=True)
+        out["paid"] = not isinstance(e, BudgetExhausted)
+        return out
+
+
+def _reply(quiz_id: str, persona: str, path: str, source_type: str, message: str,
+           question: dict | None = None, results: list[dict] | None = None, stub: bool = False) -> dict:
     """{"reply", "kind": "answer" | "off_topic", "sources": [location], "paid": a model call was made}.
     `question` (optional): {"number", "text", "correct", "chosen", "quote"} for "explain question N".
     Raises BudgetExhausted or QuizGenerationError("ai_unavailable"); the caller answers with a calm line."""
     lines = CHAT_LINES.get(persona, CHAT_LINES["deadpan"])
     if results and PERFORMANCE.search(message):  # about the player's own answers: no document gate
-        return _results_reply(quiz_id, persona, lines, message, results, question, path, source_type)
+        return _results_reply(quiz_id, persona, lines, message, results, question, path, source_type, stub)
     query = message + (f" {question['text']} {question['correct']}" if question else "")
     ensure_indexed(quiz_id, path, source_type)
     found = find(quiz_id, source_type, query, question["quote"] if question else "")
     if not found:  # nothing in the document matches: no AI call, $0
         return _result(lines["off_topic"], "off_topic", [], False)
     sources = [loc for loc, _ in found]
-    if ai_mode() == "stub":  # no key: quote the document itself
+    if stub:  # no key, or the AI is unavailable: answer from the document itself
         if question:
             quote = _clip(_clean_passage(question["quote"]), 220)
-            text = f"The answer was {question['correct']}. {lines['lead']}: “{quote}” ({_label(sources[0])})." if quote else ""
+            text = f"The answer was {question['correct'].rstrip('. ')}. {lines['lead']}: “{quote}” ({_label(sources[0])})." if quote else ""
         else:
             sentence = _best_sentence(_clean_passage(found[0][1]), query)
             text = f"{lines['lead']} ({_label(sources[0])}): “{sentence}”" if sentence else ""

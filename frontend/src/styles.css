@@ -479,3 +479,12 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
 .vm .ghost { min-height: 44px; border: 1px solid var(--line); }
 @media (prefers-reduced-motion: reduce) { .vm-orb.listening { animation: none; box-shadow: 0 0 0 10px rgba(62, 106, 225, 0.2); } }
 @media (max-width: 719px) { .vm-orb { width: 220px; height: 220px; } }
+
+/* missed questions, explained on tap */
+.chat-missed { list-style: none; margin: 0 0 var(--s3); padding: 0; display: grid; gap: var(--s2); }
+.chat-missed button { width: 100%; display: flex; align-items: center; gap: var(--s3); text-align: left; justify-content: flex-start;
+  padding: var(--s2) var(--s3); min-height: 44px; border: 1px solid var(--line); border-radius: 8px; font-weight: 400; letter-spacing: 0; }
+.chat-qn { flex: none; font-weight: 600; color: var(--accent); }
+.chat-qt { flex: 1; min-width: 0; color: var(--text); }
+.chat-qx { flex: none; font-size: var(--t1); font-weight: 500; color: var(--accent); }
+

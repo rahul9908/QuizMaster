@@ -13,9 +13,10 @@ function feedback(qs) {
   const missed = qs.filter((q) => !q.answer?.correct);
   const got = qs.length - missed.length;
   if (!missed.length) return `Perfect: ${got} of ${qs.length}. Well done.`;
-  const list = missed.map((q) => `Q${q.number} (${locationText(q.source_location)})`).join(', ');
-  return `You got ${got} of ${qs.length}. You missed ${list}. Re-read ${missed.length > 1 ? 'those parts' : 'that part'}.`;
+  const list = missed.map((q) => `Q${q.number} "${short(q.text, 60)}" (${locationText(q.source_location)})`).join('; ');
+  return `You got ${got} of ${qs.length}. You missed ${list}. Tap a question below and I'll explain it.`;
 }
+const short = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t);
 
 export default function QuizChat({ attemptId, voice, onMood, name, persona }) {
   const [qs, setQs] = useState(null);
@@ -234,11 +235,21 @@ export default function QuizChat({ attemptId, voice, onMood, name, persona }) {
       <h3>Ask the quizmaster</h3>
       <div className="chat-chips">
         <button type="button" className="ghost" disabled={off} onClick={() => add('qm', feedback(qs))}>How did I do?</button>
-        {missed.map((q) => (
-          <button key={q.id} type="button" className="ghost" disabled={off}
-            onClick={() => send(`Explain question ${q.number}`, q.id)}>Explain Q{q.number}</button>
-        ))}
       </div>
+      {missed.length > 0 && (
+        <ul className="chat-missed" aria-label="Questions you missed">
+          {missed.map((q) => (
+            <li key={q.id}>
+              <button type="button" className="ghost" disabled={off} title={q.text}
+                onClick={() => send(`Explain question ${q.number}: ${q.text}`.slice(0, 300), q.id)}>
+                <span className="chat-qn">Q{q.number}</span>
+                <span className="chat-qt">{short(q.text, 110)}</span>
+                <span className="chat-qx">Explain</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="chat-log" ref={logRef} aria-live="polite" tabIndex={0} aria-label="Chat with the quizmaster">
         {log.map((m) => (
           <div key={m.id} className={`chat-msg ${m.who}`}>

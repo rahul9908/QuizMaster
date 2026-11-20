@@ -345,3 +345,9 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Also: stub feedback lists misses as "Q1, Q2 and Q3".
 - Verified: 249 backend tests, the voice, chat, History and voice-mode browser suites.
 
+## 2026-11-20T21:48Z - main session: chat broken on existing data; answers without the AI; missed questions by name
+- Bug (user report: "Explain question 1" said "let's pause"): the user's database had the first chat table, created before `counted`/`pending` were added; `CREATE TABLE IF NOT EXISTS` never changed it, so every chat request hit "no such column: counted" (500). The agents' brief said the table was new everywhere; it wasn't, because the stack had been restarted on the first chat build. Fixed with a migration that rebuilds the old table (old answers keep counting) plus a test that starts from the old schema.
+- When the AI can't answer (rate limit, provider down, budget, unusable reply), the chat now answers from the stored data instead of "try again": the correct answer and the document's own sentence for "explain", the results summary for "where did I go wrong", the best matching sentence otherwise. Checked on the user's real quiz while the free tier was rate-limited.
+- UI: the "Explain Q1" chips are replaced by a list of the missed questions with their text (tap to explain); "How did I do?" names the questions too.
+- Verified: 250 backend tests; chat, voice-mode and History browser suites.
+

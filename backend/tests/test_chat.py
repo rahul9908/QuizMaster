@@ -198,3 +198,23 @@ def test_chat_gets_the_attempts_own_results(client, fake_ai):
     assert not r[1]["is_correct"] and r[1]["chosen"] == "opt13" and r[1]["correct"] == "opt11"
     assert r[2]["chosen"] is None and r[2]["is_correct"] is False
     assert r[1]["quote"] == "SECRET_QUOTE_1" and r[1]["location"] == {"type": "lines", "start": 1, "end": 2}
+
+
+def test_first_version_chat_table_is_migrated(make_client, fake_ai, tmp_path):
+    """A database made by the first chat version (no `counted`, no 'pending') keeps working after an upgrade."""
+    import sqlite3
+    c = make_client()
+    a, h, _ = setup(c, fake_ai)
+    db = sqlite3.connect(tmp_path / "test.db")
+    db.executescript("""DROP TABLE chat_messages;
+        CREATE TABLE chat_messages (id INTEGER PRIMARY KEY, attempt_id TEXT NOT NULL REFERENCES attempts(id),
+            reply TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('answer', 'off_topic', 'unavailable')),
+            created_at TEXT NOT NULL);""")
+    db.execute("INSERT INTO chat_messages (attempt_id, reply, kind, created_at) VALUES (?, 'old', 'answer', 'x')",
+               (a["attempt_id"],))
+    db.commit()
+    db.close()
+    c2 = make_client()  # restart on the same database
+    fake_ai.chat_reply, fake_ai.CHAT_LINES = (lambda *args, **kw: {"reply": "ok", "kind": "answer", "sources": []}), LINES
+    r = c2.post(f"/api/attempts/{a['attempt_id']}/chat", json={"message": "What do ribosomes do?"}, headers=h)
+    assert r.status_code == 200 and r.json()["remaining"] == 8  # the old answer still counts
