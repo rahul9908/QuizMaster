@@ -202,7 +202,8 @@ QUIZ_SELECT = ("SELECT q.*, CASE WHEN q.status='ready' THEN "
 def quiz_out(row) -> dict:
     return {k: row[k] for k in ("id", "title", "source_filename", "source_type", "status",
                                 "failure_code", "failure_reason", "question_count", "ai_mode",
-                                "created_at", "version", "last_regen_error", "hints_per_attempt")} | {
+                                "created_at", "version", "last_regen_error", "hints_per_attempt",
+                                "owner_username")} | {
         "location_type": "page" if row["source_type"] == "pdf" else "lines",
         "regenerating": bool(row["regenerating"]),
         "retryable": row["status"] == "failed" and row["failure_code"] in RETRYABLE}
@@ -328,6 +329,7 @@ class QuizOut(BaseModel):
     regenerating: bool
     last_regen_error: Optional[str]
     hints_per_attempt: int
+    owner_username: Optional[str] = None
     created_at: str
     retryable: bool
 
@@ -633,7 +635,7 @@ async def upload_quiz(request: Request):
     ip = client_ip(request)
     try:  # a stalled body must not hold a worker or a queue slot
         async with asyncio.timeout(s.upload_timeout_s):
-            upload_name, path, ext = await _receive_upload(request, s)
+            upload_name, path, ext, owner = await _receive_upload(request, s)
     except TimeoutError:
         raise ApiError(408, "REQUEST_TIMEOUT", "The upload took too long. Try again.")
     # Queue slot reserved only once the file is fully received and validated.
@@ -651,10 +653,10 @@ async def upload_quiz(request: Request):
         try:
             conn.execute(
                 "INSERT INTO quizzes (id, title, source_filename, source_type, stored_path, status, "
-                "ai_mode, created_at, uploader_ip, edit_key_hash, hints_per_attempt) "
-                "VALUES (?,?,?,?,?, 'processing', ?, ?, ?, ?, ?)",
+                "ai_mode, created_at, uploader_ip, edit_key_hash, hints_per_attempt, owner_username) "
+                "VALUES (?,?,?,?,?, 'processing', ?, ?, ?, ?, ?, ?)",
                 (quiz_id, name, name, ext, path, ai.ai_mode(), db.now(), ip, hash_token(edit_key),
-                 s.hints_per_quiz))
+                 s.hints_per_quiz, owner))
         finally:
             conn.close()
         gen.submit(quiz_id, path, ext)
@@ -668,11 +670,21 @@ async def upload_quiz(request: Request):
 
 async def _receive_upload(request: Request, s: Settings):
     """Receive + validate the file; returns (client filename, stored path, ext). No DB row yet."""
-    form = await request.form(max_files=1, max_fields=1)
+    form = await request.form(max_files=1, max_fields=2)
     upload = form.get("file")
     if not isinstance(upload, UploadFile) or not upload.filename:
         raise ApiError(422, "VALIDATION_ERROR", "Send one file in the 'file' field.",
                        {"fields": [{"field": "file", "issue": "required"}]})
+    owner = None
+    raw_owner = form.get("username")
+    if isinstance(raw_owner, str):  # optional; must be an existing player
+        owner = normalize_username(raw_owner)
+        conn = db.connect(s.db_path)
+        try:
+            if not conn.execute("SELECT 1 FROM players WHERE username=?", (owner,)).fetchone():
+                raise ApiError(404, "PLAYER_NOT_FOUND", "No player with that username.")
+        finally:
+            conn.close()
     ext = upload.filename.rsplit(".", 1)[-1].lower() if "." in upload.filename else ""
     if ext not in s.allowed_extensions:
         raise ApiError(415, "FILE_REJECTED", "Only PDF and .txt files are supported.",
@@ -695,7 +707,7 @@ async def _receive_upload(request: Request, s: Settings):
         with suppress(FileNotFoundError):
             os.remove(path)
         raise
-    return upload.filename, path, ext
+    return upload.filename, path, ext, owner
 
 
 @api.get("/quizzes", response_model=QuizList)

@@ -643,3 +643,24 @@ def test_hints_per_attempt_setting(client):
     assert r.status_code == 409 and r.json()["error"]["code"] == "HINT_LIMIT_REACHED"
     assert client.get(f"/api/attempts/{late['attempt_id']}", headers=tok(late)).json()["hints_total"] == 0
     assert client.get(f"/api/attempts/{first['attempt_id']}", headers=tok(first)).json()["hints_total"] == 3
+
+
+def test_upload_owner_username(client):
+    assert client.post("/api/players", json={"username": "rahul"}).status_code == 201
+    r = client.post("/api/quizzes", data={"username": "  RAHUL "},
+                    files={"file": ("a.txt", b"Some plain text.\nMore text.\n", "text/plain")})
+    assert r.status_code == 202, r.text
+    qid = r.json()["id"]
+    assert client.get(f"/api/quizzes/{qid}").json()["owner_username"] == "rahul"
+    assert [q["owner_username"] for q in client.get("/api/quizzes").json()["quizzes"]] == ["rahul"]
+    anon = upload_txt(client).json()["id"]
+    assert client.get(f"/api/quizzes/{anon}").json()["owner_username"] is None
+
+
+def test_upload_owner_username_rejected(client):
+    f = {"file": ("a.txt", b"Some plain text.\nMore text.\n", "text/plain")}
+    r = client.post("/api/quizzes", data={"username": "ghost"}, files=f)
+    assert (r.status_code, r.json()["error"]["code"]) == (404, "PLAYER_NOT_FOUND")
+    r = client.post("/api/quizzes", data={"username": "x!"}, files=f)
+    assert (r.status_code, r.json()["error"]["code"]) == (422, "INVALID_USERNAME")
+    assert client.get("/api/quizzes").json()["quizzes"] == []

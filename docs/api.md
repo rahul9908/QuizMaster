@@ -161,12 +161,12 @@ Errors: 422 `INVALID_USERNAME`, 422 `VALIDATION_ERROR`, 429 `RATE_LIMITED`.
 Errors: 404 `PLAYER_NOT_FOUND`, 422 `INVALID_USERNAME`.
 
 ### POST /api/quizzes
-Upload a document. `multipart/form-data`, one field `file`. Returns immediately; processing runs in the background.
+Upload a document. `multipart/form-data`, field `file`, plus optional text field `username` (normalized like all usernames; must be an existing player, stored as the quiz's `owner_username`; omitted = `null`). Returns immediately; processing runs in the background.
 ```json
 202 { "id": "q_8f3a", "status": "processing", "edit_key": "k3x...43 chars" }
 ```
 `edit_key` appears **only in this response**. The frontend stores it in `localStorage` keyed by quiz id.
-Errors: 400/415 `FILE_REJECTED`, 408 `REQUEST_TIMEOUT`, 413 `FILE_TOO_LARGE`, 422 `VALIDATION_ERROR` (no `file` field), 429 `RATE_LIMITED`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED` (live mode, guard already refusing), 503 `AI_UNAVAILABLE`.
+Errors: 404 `PLAYER_NOT_FOUND` (unknown `username`), 422 `INVALID_USERNAME`, 400/415 `FILE_REJECTED`, 408 `REQUEST_TIMEOUT`, 413 `FILE_TOO_LARGE`, 422 `VALIDATION_ERROR` (no `file` field), 429 `RATE_LIMITED`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED` (live mode, guard already refusing), 503 `AI_UNAVAILABLE`.
 
 The quiz `title` starts as the sanitized filename and becomes the generated title once `ready`.
 
@@ -202,10 +202,12 @@ Errors: 404 `QUIZ_NOT_FOUND`.
   "regenerating": false,
   "last_regen_error": null,
   "hints_per_attempt": 3,
+  "owner_username": "rahul",
   "created_at": "2026-11-20T05:31:00Z",
   "retryable": false
 }
 ```
+`owner_username`: string or `null` (anonymous upload or quiz created before this field existed). Informational only; it grants no rights (the `edit_key` does).
 `source_type`: `pdf | txt`. `location_type`: `page` (pdf) | `lines` (txt). `status`: `processing | ready | failed`. `question_count` is 0 unless `ready`. `ai_mode` = mode the quiz was generated in. `version` increments on every whole-quiz regeneration. **Whole-quiz regeneration adds no new `status`**: `status` stays `ready` and `regenerating` is `true` while it runs. Why: the old version stays fully playable meanwhile (no downtime, no stranded players), the swap is one transaction on success, and on failure the old version simply stays. Poll `GET /api/quizzes/{id}` to see `regenerating` flip. `retryable` is `true` only when `status` is `failed` and `failure_code` is one of `ai_unavailable`, `too_few_questions`, `interrupted`, `internal_error`, `budget_exhausted` (see `POST /api/quizzes/{id}/retry`).
 
 ### POST /api/quizzes/{quiz_id}/attempts

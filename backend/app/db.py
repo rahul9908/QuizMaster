@@ -53,7 +53,8 @@ CREATE TABLE IF NOT EXISTS quizzes (
     version         INTEGER NOT NULL DEFAULT 1,
     regenerating    INTEGER NOT NULL DEFAULT 0,
     last_regen_error TEXT,
-    hints_per_attempt INTEGER NOT NULL DEFAULT 3 CHECK (hints_per_attempt BETWEEN 0 AND 5)
+    hints_per_attempt INTEGER NOT NULL DEFAULT 3 CHECK (hints_per_attempt BETWEEN 0 AND 5),
+    owner_username  TEXT                    -- NULL: anonymous or pre-feature quiz
 );
 {QUESTIONS_DDL}
 CREATE TABLE IF NOT EXISTS hints (
@@ -158,7 +159,7 @@ def _migrate(conn, default_hints: int) -> None:
     conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute("DROP TRIGGER IF EXISTS hint_cap")  # recreated by SCHEMA; blocks table renames
-        for col, ddl in (("uploader_ip", "TEXT"), ("edit_key_hash", "TEXT"),
+        for col, ddl in (("owner_username", "TEXT"), ("uploader_ip", "TEXT"),("edit_key_hash", "TEXT"),
                          ("version", "INTEGER NOT NULL DEFAULT 1"),
                          ("regenerating", "INTEGER NOT NULL DEFAULT 0"), ("last_regen_error", "TEXT"),
                          ("hints_per_attempt", f"INTEGER NOT NULL DEFAULT {int(default_hints)}")):
