@@ -1,0 +1,58 @@
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto;
+  max-width: 52rem;
+  padding: 1rem;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+  color: #1a1a1a;
+  background: #fafafa;
+}
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; justify-content: space-between; }
+h1 { margin: 0.5rem 0; font-size: 1.6rem; }
+nav { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.who { margin-left: 0.5rem; }
+button {
+  font: inherit;
+  padding: 0.4rem 0.9rem;
+  border: 1px solid #555;
+  border-radius: 4px;
+  background: #fff;
+  cursor: pointer;
+}
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button[aria-current="page"] { background: #1a1a1a; color: #fff; }
+button.link { border: none; background: none; padding: 0; text-decoration: underline; }
+:focus-visible { outline: 3px solid #1565c0; outline-offset: 2px; }
+input[type="text"], input:not([type]) { font: inherit; padding: 0.4rem; border: 1px solid #555; border-radius: 4px; }
+label { display: block; margin: 0.5rem 0 0.25rem; }
+.card { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: 1rem; margin: 1rem 0; }
+.quizzes { list-style: none; padding: 0; }
+.quizzes h3 { margin: 0; }
+.meta { color: #555; font-size: 0.9rem; margin: 0.25rem 0; }
+.status.ready { color: #1b5e20; }
+.status.failed, .error { color: #b71c1c; }
+.ok { color: #1b5e20; }
+.notice { background: #fff8e1; border: 1px solid #f0c36d; padding: 0.4rem 0.75rem; border-radius: 4px; font-size: 0.9rem; }
+fieldset { border: none; padding: 0; margin: 0.5rem 0; }
+legend { font-weight: 600; }
+.question { font-size: 1.15rem; margin-bottom: 0.5rem; }
+.choice { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px; margin: 0.4rem 0; cursor: pointer; }
+.choice:has(input:checked) { border-color: #1565c0; background: #e3f2fd; }
+/* :has(...) in the selectors keeps these above the 'checked' style. */
+.choice.correct, .choice.correct:has(input:checked) { border-color: #2e7d32; background: #e8f5e9; }
+.choice.wrong, .choice.wrong:has(input:checked) { border-color: #c62828; background: #ffebee; }
+.choice input { margin-top: 0.3rem; }
+.hints { background: #f5f5f5; padding: 0.5rem 0.5rem 0.5rem 2rem; border-radius: 4px; }
+.result { margin-top: 1rem; }
+.result.ok .verdict { color: #1b5e20; font-weight: 600; }
+.result.bad .verdict { color: #b71c1c; font-weight: 600; }
+blockquote { margin: 0.5rem 0; padding: 0.25rem 1rem; border-left: 4px solid #999; background: #f7f7f7; }
+blockquote footer { font-size: 0.9rem; color: #555; }
+blockquote footer::before { content: "- "; }
+.quote p { white-space: pre-wrap; }
+.score { font-size: 1.5rem; font-weight: 700; }
+table { border-collapse: collapse; width: 100%; background: #fff; }
+th, td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid #ddd; }
+tr.me { background: #e3f2fd; }
+.start { margin-top: 0.75rem; }

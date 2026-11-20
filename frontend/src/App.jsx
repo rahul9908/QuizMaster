@@ -1,0 +1,234 @@
+import { useEffect, useState } from 'react';
+import { api, errorText, findAttempt } from './api.js';
+import Library from './Library.jsx';
+import Play from './Play.jsx';
+
+const USER_KEY = 'qm_username';
+const CURRENT_KEY = 'qm_current_attempt';
+
+export function Err({ error }) {
+  return error ? <p className="error" role="alert">{errorText(error)}</p> : null;
+}
+
+export default function App() {
+  const [health, setHealth] = useState(null);
+  const [healthErr, setHealthErr] = useState(null);
+  const [user, setUser] = useState(null);
+  const [checking, setChecking] = useState(!!localStorage.getItem(USER_KEY));
+  const [restoreErr, setRestoreErr] = useState(null);
+  const [view, setView] = useState({ name: 'library' });
+
+  useEffect(() => {
+    api('/health').then(setHealth, setHealthErr);
+  }, []);
+
+  // The stored name is only a convenience; the server confirms it (POST is idempotent).
+  useEffect(() => {
+    const stored = localStorage.getItem(USER_KEY);
+    if (!stored) return;
+    api('/players', { method: 'POST', body: { username: stored } })
+      .then((p) => login(p.username), setRestoreErr)
+      .finally(() => setChecking(false));
+  }, []);
+
+  function login(name) {
+    localStorage.setItem(USER_KEY, name);
+    setUser(name);
+    const current = localStorage.getItem(CURRENT_KEY);
+    if (current) setView({ name: 'play', attemptId: current });
+    else setView({ name: 'library' });
+  }
+
+  function logout() {
+    localStorage.removeItem(USER_KEY);
+    localStorage.removeItem(CURRENT_KEY);
+    setUser(null);
+  }
+
+  function play(attemptId) {
+    localStorage.setItem(CURRENT_KEY, attemptId);
+    setView({ name: 'play', attemptId });
+  }
+
+  function go(name) {
+    localStorage.removeItem(CURRENT_KEY);
+    setView({ name });
+  }
+
+  let body;
+  if (checking) body = <p>Loading...</p>;
+  else if (!user) body = <Login onLogin={login} initialError={restoreErr} />;
+  else if (view.name === 'play')
+    body = (
+      <Play
+        key={view.attemptId}
+        attemptId={view.attemptId}
+        onFinished={(result) => {
+          localStorage.removeItem(CURRENT_KEY);
+          setView({ name: 'results', result });
+        }}
+        onLeave={() => go('library')}
+      />
+    );
+  else if (view.name === 'results') body = <Results result={view.result} go={go} />;
+  else if (view.name === 'leaderboard') body = <Leaderboard user={user} />;
+  else if (view.name === 'me') body = <History user={user} onPlay={play} />;
+  else body = <Library user={user} health={health} onPlay={play} />;
+
+  return (
+    <>
+      <header>
+        <h1>The Quizmaster</h1>
+        {user && (
+          <nav aria-label="Main">
+            <button type="button" onClick={() => go('library')} aria-current={view.name === 'library' ? 'page' : undefined}>Library</button>
+            <button type="button" onClick={() => go('leaderboard')} aria-current={view.name === 'leaderboard' ? 'page' : undefined}>Leaderboard</button>
+            <button type="button" onClick={() => go('me')} aria-current={view.name === 'me' ? 'page' : undefined}>My history</button>
+            <span className="who">
+              Playing as <strong>{user}</strong>{' '}
+              <button type="button" className="link" onClick={logout}>Switch user</button>
+            </span>
+          </nav>
+        )}
+      </header>
+      {health?.ai_mode === 'stub' && <p className="notice">Demo mode (no AI key): questions are generated without AI.</p>}
+      {healthErr && <p className="error" role="alert">Server health check failed: {errorText(healthErr)}</p>}
+      <main>{body}</main>
+    </>
+  );
+}
+
+function Login({ onLogin, initialError }) {
+  const [name, setName] = useState(localStorage.getItem(USER_KEY) || '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(initialError);
+
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true);
+    setErr(null);
+    try {
+      const p = await api('/players', { method: 'POST', body: { username: name } });
+      onLogin(p.username);
+    } catch (e2) {
+      setErr(e2);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="card">
+      <h2>Pick a username</h2>
+      <p>3-20 characters: letters, digits, _ or -. No password: anyone using the same name is the same player.</p>
+      <label htmlFor="username">Username</label>
+      <input id="username" value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" required
+        aria-describedby={err ? 'username-err' : undefined} />
+      <button type="submit" disabled={busy || !name.trim()}>{busy ? 'Checking...' : 'Continue'}</button>
+      <div id="username-err"><Err error={err} /></div>
+    </form>
+  );
+}
+
+function Results({ result, go }) {
+  return (
+    <section className="card">
+      <h2>Results</h2>
+      <p className="score">
+        Score: {result.correct} / {result.total}
+      </p>
+      <p>Hints used: {result.hints_used}</p>
+      {result.verdict && (
+        <blockquote>
+          <p>{result.verdict}</p>
+          {result.quizmaster && <footer>{result.quizmaster.name}</footer>}
+        </blockquote>
+      )}
+      <button type="button" onClick={() => go('library')}>Back to library</button>{' '}
+      <button type="button" onClick={() => go('leaderboard')}>Leaderboard</button>
+    </section>
+  );
+}
+
+function Leaderboard({ user }) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    api('/leaderboard?limit=50').then(setData, setErr);
+  }, []);
+  return (
+    <section>
+      <h2>Leaderboard</h2>
+      <p>Total correct answers across all quizzes (first attempt per quiz only).</p>
+      <Err error={err} />
+      {!data && !err && <p>Loading...</p>}
+      {data && data.entries.length === 0 && <p>No scores yet.</p>}
+      {data && data.entries.length > 0 && (
+        <table>
+          <thead>
+            <tr><th>Rank</th><th>Player</th><th>Correct</th><th>Quizzes played</th></tr>
+          </thead>
+          <tbody>
+            {data.entries.map((e) => (
+              <tr key={e.username} className={e.username === user ? 'me' : undefined}>
+                <td>{e.rank}</td><td>{e.username}</td><td>{e.total_correct}</td><td>{e.quizzes_played}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+function History({ user, onPlay }) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    api('/players/' + encodeURIComponent(user)).then(setData, setErr);
+  }, [user]);
+  return (
+    <section>
+      <h2>My history</h2>
+      <Err error={err} />
+      {!data && !err && <p>Loading...</p>}
+      {data && (
+        <>
+          <p>
+            {data.total_correct} correct answers over {data.quizzes_played} quizzes.
+          </p>
+          {data.attempts.length === 0 ? (
+            <p>No quizzes played yet.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr><th>Quiz</th><th>Score</th><th>Hints</th><th>Status</th><th>Started</th><th></th></tr>
+              </thead>
+              <tbody>
+                {data.attempts.map((a) => {
+                  const local = findAttempt(user, a.quiz_id);
+                  return (
+                    <tr key={a.quiz_id}>
+                      <td>{a.quiz_title}</td>
+                      <td>{a.correct} / {a.total}</td>
+                      <td>{a.hints_used}</td>
+                      <td>{a.finished ? 'Finished' : 'In progress'}</td>
+                      <td>{new Date(a.started_at).toLocaleString()}</td>
+                      <td>
+                        {local ? (
+                          <button type="button" onClick={() => onPlay(local)}>{a.finished ? 'View result' : 'Resume'}</button>
+                        ) : (
+                          !a.finished && <small>Started in another browser</small>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

@@ -11,10 +11,7 @@ services:
       TRUSTED_PROXIES: frontend
     volumes:
       - quizmaster-data:/data
-    # Dev access until the frontend proxy exists; localhost only.
-    # frontend-agent: remove this once /api is reached through the frontend on :8080.
-    ports:
-      - "127.0.0.1:8000:8000"
+    # No published ports: the only way in is the frontend on :8080 (it proxies /api).
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
       interval: 10s
@@ -22,13 +19,14 @@ services:
       retries: 5
     restart: unless-stopped
 
-  # frontend:
-  #   build: ./frontend
-  #   ports:
-  #     - "8080:8080"
-  #   depends_on:
-  #     backend:
-  #       condition: service_healthy
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   quizmaster-data:
