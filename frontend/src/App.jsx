@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, errorText, getToken } from './api.js';
 import Library from './Library.jsx';
 import Play from './Play.jsx';
@@ -7,6 +7,7 @@ import Bell from './Bell.jsx';
 import { QuizPage } from './Library.jsx';
 import Ico from './icons.jsx';
 import { Btn, ScreenGlow, Skel, Tip, ToastHost } from './ui.jsx';
+import { QuizmasterStage, useVoice, verdictMood } from './Quizmaster.jsx';
 
 const USER_KEY = 'qm_username';
 const CURRENT_KEY = 'qm_current_attempt';
@@ -197,17 +198,22 @@ function Login({ onLogin, initialError }) {
 }
 
 function Results({ result, go }) {
+  const qm = result.quizmaster;
+  const mood = verdictMood(result.correct, result.total);
+  const voice = useVoice(result.quiz_id, qm?.id);
+  const said = useRef(false);
+  useEffect(() => {
+    if (said.current || !voice.available || !result.verdict) return;
+    said.current = true;
+    voice.speak(result.verdict, mood === 'disappointed' ? 'sad' : 'happy');
+  }, [voice.available]);
   return (
     <section className="card">
+      {qm && <QuizmasterStage persona={qm.id} name={qm.name} line={result.verdict} mood={mood} voice={voice} />}
       <h2>Results{result.display_name ? ` - ${result.display_name}` : ''}</h2>
       <p className="score">{result.correct} / {result.total}</p>
       <p>{result.hints_used} hints used</p>
-      {result.verdict && (
-        <blockquote>
-          <p>{result.verdict}</p>
-          {result.quizmaster && <footer>{result.quizmaster.name}</footer>}
-        </blockquote>
-      )}
+      {!qm && result.verdict && <blockquote><p>{result.verdict}</p></blockquote>}
       <p className="actions">
         <Btn variant="primary" icon="library" onClick={() => go('library')}>Library</Btn>
         <Btn icon="board" onClick={() => go('leaderboard')}>Overall</Btn>

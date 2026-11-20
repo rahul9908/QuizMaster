@@ -19,6 +19,8 @@ const P = {
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   file: <path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM14 3v5h5" />,
   flag: <path d="M5 21V4m0 0h11l-2 4 2 4H5" />,
+  sound: <path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" />,
+  mute: <path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4zM16 9.5l5 5M21 9.5l-5 5" />,
   help: <><circle cx="12" cy="12" r="9" /><path d="M9.7 9.5a2.4 2.4 0 1 1 3.4 2.2c-.6.3-1.1.8-1.1 1.6M12 16.6v.1" /></>,
 };
 export default function Ico({ n, size = 20 }) {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, getToken, locationText, markDone } from './api.js';
 import { Err } from './App.jsx';
 import { Btn, Skel, Working } from './ui.jsx';
+import { QuizmasterStage, useVoice } from './Quizmaster.jsx';
 
 export default function Play({ attemptId, onFinished, onLeave }) {
   const token = getToken(attemptId);
@@ -11,6 +12,16 @@ export default function Play({ attemptId, onFinished, onLeave }) {
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(null); // 'hint' | 'answer' | 'finish'
   const [err, setErr] = useState(null);
+  const voice = useVoice(att?.quiz_id, att?.quizmaster?.id);
+  const greeted = useRef(false);
+
+  // Greet once the quiz has loaded (the Start click already counts as a user gesture for audio).
+  useEffect(() => {
+    if (!att || greeted.current || !voice.available) return;
+    greeted.current = true;
+    const cur = att.questions.find((x) => !x.answer);
+    if (cur) voice.speak(att.quizmaster.intro, 'neutral');
+  }, [att, voice.available]);
 
   async function load() {
     try {
@@ -73,6 +84,7 @@ export default function Play({ attemptId, onFinished, onLeave }) {
         body: { question_id: q.id, selected_index: selected },
       });
       patchQuestion(q.id, (x) => ({ ...x, answer: r }));
+      if (r.reaction) voice.speak(r.reaction, r.correct ? 'happy' : 'sad');
     } catch (e2) {
       setErr(e2);
       if (e2.code === 'ALREADY_ANSWERED') load(); // show the stored result
@@ -83,6 +95,7 @@ export default function Play({ attemptId, onFinished, onLeave }) {
   }
 
   function goTo(i) {
+    voice.stop();
     setIdx(i);
     setSelected(null);
     setErr(null);
@@ -121,14 +134,17 @@ export default function Play({ attemptId, onFinished, onLeave }) {
   const total = att.questions.length;
   const answered = att.questions.filter((x) => x.answer).length;
   const a = q.answer;
+  // Streak of correct answers ending at this question (by question order).
+  let streak = 0;
+  for (let i = idx; i >= 0 && att.questions[i].answer?.correct; i--) streak++;
+  const mood = a ? (a.correct ? (streak >= 3 ? 'excited' : 'happy') : 'sad')
+    : busy === 'hint' || selected !== null ? 'thinking' : 'idle';
+  const line = a ? a.reaction || (a.correct ? 'Correct!' : 'Not quite.') : att.quizmaster.intro;
 
   return (
     <section className="play">
-      <div className="card">
-        <h2>{att.quizmaster.name}</h2>
-        <blockquote>
-          <p>{att.quizmaster.intro}</p>
-        </blockquote>
+      <div className="card qm-card">
+        <QuizmasterStage persona={att.quizmaster.id} name={att.quizmaster.name} line={line} mood={mood} voice={voice} />
       </div>
 
       <form className="card" onSubmit={(e) => answer(e, q)}>
@@ -191,12 +207,6 @@ export default function Play({ attemptId, onFinished, onLeave }) {
               <blockquote className="quote">
                 <p>{a.source_quote}</p>
               </blockquote>
-              {a.reaction && (
-                <blockquote>
-                  <p>{a.reaction}</p>
-                  <footer>{att.quizmaster.name}</footer>
-                </blockquote>
-              )}
             </div>
           )}
         </div>
