@@ -257,8 +257,6 @@ def test_replay_cannot_inflate_score(client):
     assert client.post(url + "/finish", headers=tok(s)).json() == fin  # idempotent
     r = client.post(url + "/answers", headers=tok(s), json={"question_id": s["questions"][2]["id"], "selected_index": 2})
     assert r.json()["error"]["code"] == "ATTEMPT_FINISHED"
-    r = start(client, qid, "alice")
-    assert r.status_code == 409 and r.json()["error"]["code"] == "ATTEMPT_EXISTS"
     assert client.get("/api/players/ALICE").json()["total_correct"] == 1
 
 
@@ -270,22 +268,8 @@ def test_selected_index_validated(client):
         assert r.status_code == 422, bad
 
 
-def test_attempts_per_ip_limit(client):
-    qid = ready_quiz(client)
-    assert start(client, qid, "user_a", ip="1.1.1.1").status_code == 201
-    assert start(client, qid, "user_b", ip="1.1.1.1").status_code == 201
-    r = start(client, qid, "user_c", ip="1.1.1.1")
-    assert r.status_code == 429 and r.json()["error"]["details"]["limit"] == "attempts"
-    assert "Retry-After" in r.headers
-    assert start(client, qid, "user_c", ip="2.2.2.2").status_code == 201
 
 
-def test_xff_ignored_from_untrusted_peer(make_client):
-    c = make_client(TRUSTED_PROXIES="")
-    qid = ready_quiz(c)
-    assert start(c, qid, "user_a", ip="1.1.1.1").status_code == 201
-    assert start(c, qid, "user_b", ip="2.2.2.2").status_code == 201
-    assert start(c, qid, "user_c", ip="3.3.3.3").status_code == 429  # spoofed XFF didn't help
 
 
 def test_wrong_token_is_404(client):
@@ -309,7 +293,7 @@ def test_unknown_quizmaster(client):
 
 
 def test_leaderboard_ordering(make_client):
-    c = make_client(ATTEMPTS_PER_IP_PER_QUIZ=100)
+    c = make_client()
     q1, q2 = ready_quiz(c), ready_quiz(c)
 
     def play(quiz, user, n_correct):
@@ -339,6 +323,14 @@ def test_player_create_rate_limit(make_client):
     assert c.post("/api/players", json={"username": "one"}).status_code == 200  # existing: not limited
     r = c.post("/api/players", json={"username": "three"})
     assert r.status_code == 429 and r.json()["error"]["details"]["limit"] == "players"
+
+
+def test_attempt_start_rate_limit(make_client):
+    c = make_client(ATTEMPT_START_RATE_LIMIT="2/hour")
+    qid = ready_quiz(c)
+    codes = [start(c, qid, "rlimit", quizmaster_id="quizbeard") for _ in range(3)]
+    assert [r.status_code for r in codes[:2]] == [201, 201]
+    assert codes[2].status_code == 429 and codes[2].json()["error"]["details"]["limit"] == "attempt_starts"
 
 
 def test_costs(client):
@@ -398,7 +390,7 @@ def test_queue_full_after_receive_leaves_no_row_or_file(make_client, fake_ai, tm
 
 
 def test_uploader_ip_attempts_excluded_from_leaderboard(make_client):
-    c = make_client(ATTEMPTS_PER_IP_PER_QUIZ=100)
+    c = make_client()
     r = upload_txt(c, ip="10.7.7.7")
     qid = wait_quiz(c, r.json()["id"])["id"]
     for user, ip in (("owner", "10.7.7.7"), ("guest", "10.8.8.8")):
@@ -412,13 +404,3 @@ def test_uploader_ip_attempts_excluded_from_leaderboard(make_client):
     assert p["attempts"][0]["correct"] == 1 and p["attempts"][0]["attempt_id"].startswith("a_")
     assert c.get("/api/players/guest").json()["attempts"][0]["counts_for_leaderboard"] is True
 
-
-def test_uploader_ip_migration(tmp_path):
-    path = str(tmp_path / "old.db")
-    conn = sqlite3.connect(path)
-    conn.executescript(db.SCHEMA.replace("TEXT NOT NULL," + chr(10) + "    uploader_ip     TEXT", "TEXT NOT NULL"))
-    conn.close()
-    db.init_db(path)
-    db.init_db(path)  # idempotent
-    cols = {r[1] for r in sqlite3.connect(path).execute("PRAGMA table_info(quizzes)")}
-    assert "uploader_ip" in cols

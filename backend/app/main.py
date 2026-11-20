@@ -14,7 +14,7 @@ import threading
 import time
 import unicodedata
 from collections import defaultdict, deque
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, suppress
 from functools import lru_cache
 from typing import Optional
 
@@ -170,8 +170,9 @@ def load_attempt(conn, attempt_id: str, token: Optional[str]):
 
 
 def load_question(conn, attempt, question_id: str):
-    q = conn.execute("SELECT * FROM questions WHERE id=? AND quiz_id=?",
-                     (question_id, attempt["quiz_id"])).fetchone()
+    # Only the attempt's own snapshot: a superseded question stays answerable for attempts that have it.
+    q = conn.execute("SELECT q.* FROM questions q JOIN attempt_questions aq ON aq.question_id=q.id "
+                     "WHERE aq.attempt_id=? AND q.id=?", (attempt["id"], question_id)).fetchone()
     if not q:
         raise ApiError(404, "QUESTION_NOT_FOUND", "Question not found in this quiz.")
     return q
@@ -192,15 +193,39 @@ def question_out(q) -> dict:
 
 
 QUIZ_SELECT = ("SELECT q.*, CASE WHEN q.status='ready' THEN "
-               "(SELECT COUNT(*) FROM questions WHERE quiz_id=q.id) ELSE 0 END AS question_count "
+               "(SELECT COUNT(*) FROM questions WHERE quiz_id=q.id AND superseded=0) ELSE 0 END AS question_count "
                "FROM quizzes q")
 
 
 def quiz_out(row) -> dict:
     return {k: row[k] for k in ("id", "title", "source_filename", "source_type", "status",
                                 "failure_code", "failure_reason", "question_count", "ai_mode",
-                                "created_at")} | {
-        "location_type": "page" if row["source_type"] == "pdf" else "lines"}
+                                "created_at", "version", "last_regen_error")} | {
+        "location_type": "page" if row["source_type"] == "pdf" else "lines",
+        "regenerating": bool(row["regenerating"])}
+
+
+def display_name(username: str, number: int) -> str:
+    return username if number == 1 else f"{username} ({number})"
+
+
+def key_matches(stored_hash: Optional[str], key: Optional[str]) -> bool:
+    """Timing-safe edit-key check. Always compares, so a missing hash/key costs the same."""
+    same = hmac.compare_digest(stored_hash or "0" * 64, hash_token(key or ""))
+    return bool(same and stored_hash and key)
+
+
+def require_owner(conn, quiz_id: str, key: Optional[str]):
+    """Quiz row (with question_count) for the key holder. Same 404 as an unknown quiz: no oracle."""
+    row = conn.execute(QUIZ_SELECT + " WHERE q.id=?", (quiz_id,)).fetchone()
+    if not key_matches(row["edit_key_hash"] if row else None, key):
+        raise ApiError(404, "QUIZ_NOT_FOUND", "Quiz not found.")
+    return row
+
+
+def require_ready(row):
+    if row["status"] != "ready":
+        raise ApiError(409, "QUIZ_NOT_READY", "This quiz can't be edited yet.", {"status": row["status"]})
 
 
 def sniff_ok(path: str, ext: str) -> bool:
@@ -219,7 +244,7 @@ def sniff_ok(path: str, ext: str) -> bool:
     return False
 
 
-def display_name(filename: str, ext: str) -> str:
+def clean_filename(filename: str, ext: str) -> str:
     base = re.split(r"[\\/]", unicodedata.normalize("NFKC", filename))[-1]
     return re.sub(r"[^\w .()-]", "_", base).strip()[:100] or f"document.{ext}"
 
@@ -254,6 +279,8 @@ class PlayerOut(BaseModel):
 
 class PlayerAttempt(BaseModel):
     attempt_id: str
+    attempt_number: int
+    display_name: str
     counts_for_leaderboard: bool
     quiz_id: str
     quiz_title: str
@@ -274,6 +301,13 @@ class PlayerDetail(BaseModel):
 class UploadOut(BaseModel):
     id: str
     status: str
+    edit_key: str
+
+
+class RegenOut(BaseModel):
+    id: str
+    status: str
+    regenerating: bool
 
 
 class QuizOut(BaseModel):
@@ -287,6 +321,9 @@ class QuizOut(BaseModel):
     failure_reason: Optional[str]
     question_count: int
     ai_mode: str
+    version: int
+    regenerating: bool
+    last_regen_error: Optional[str]
     created_at: str
 
 
@@ -317,6 +354,9 @@ class AttemptStartOut(BaseModel):
     attempt_id: str
     attempt_token: str
     quiz_id: str
+    attempt_number: int
+    display_name: str
+    quiz_version: int
     quizmaster: QuizmasterIntro
     hints_total: int
     hints_remaining: int
@@ -345,6 +385,9 @@ class ResumeOut(BaseModel):
     attempt_id: str
     quiz_id: str
     username: str
+    attempt_number: int
+    display_name: str
+    quiz_version: int
     finished: bool
     quizmaster: QuizmasterIntro
     hints_total: int
@@ -382,6 +425,7 @@ class FinishOut(BaseModel):
     correct: int
     total: int
     hints_used: int
+    display_name: str
     verdict: str
     finished_at: str
 
@@ -391,16 +435,59 @@ class LeaderEntry(BaseModel):
     username: str
     total_correct: int
     quizzes_played: int
+    attempts: int
 
 
 class LeaderboardOut(BaseModel):
     entries: list[LeaderEntry]
 
 
+class QuizLeaderEntry(BaseModel):
+    rank: Optional[int]
+    display_name: str
+    username: str
+    attempt_number: int
+    correct: int
+    total: int
+    hints_used: int
+    finished_at: Optional[str]
+    quiz_version: int
+    counts_for_leaderboard: bool
+
+
+class QuizLeaderboardOut(BaseModel):
+    entries: list[QuizLeaderEntry]
+
+
+class QuestionFull(BaseModel):
+    id: str
+    number: int
+    text: str
+    options: list[str]
+    correct_index: int
+    source_quote: str
+    source_location: dict
+    hints: list[HintOut]
+
+
+class EditOut(BaseModel):
+    quiz: QuizOut
+    questions: list[QuestionFull]
+
+
+class QuestionPatch(BaseModel):
+    text: Optional[str] = Field(default=None, max_length=1000)
+    options: Optional[list[str]] = Field(default=None, max_length=10)
+    correct_index: Optional[StrictInt] = None
+    hints: Optional[list[str]] = Field(default=None, max_length=10)
+    source_quote: Optional[str] = Field(default=None, max_length=5000)
+
+
 # ---------------------------------------------------------------- routes
 
 api = APIRouter(prefix="/api")
 Token = Header(default=None, alias="X-Attempt-Token")
+EditKey = Header(default=None, alias="X-Edit-Key")
 
 
 @api.get("/health", response_model=HealthOut)
@@ -430,8 +517,42 @@ def create_player(body: PlayerIn, request: Request, conn=Depends(get_db)):
     return dict(row)
 
 
-# Attempts from the quiz uploader's own IP (who has seen the source) don't count.
-COUNTS = "(q.uploader_ip IS NULL OR q.uploader_ip <> a.client_ip)"
+ATTEMPT_ROWS = (
+    "SELECT a.id AS attempt_id, a.quiz_id, a.player_id, p.username, qz.title AS quiz_title, "
+    "a.attempt_number, a.quiz_version, a.started_at, a.finished_at, a.is_uploader, "
+    "(SELECT COUNT(*) FROM answers WHERE attempt_id=a.id AND correct=1) AS correct, "
+    "(SELECT COUNT(*) FROM answers WHERE attempt_id=a.id) AS answered, "
+    "(SELECT COUNT(*) FROM attempt_questions WHERE attempt_id=a.id) AS total, "
+    "(SELECT COUNT(*) FROM hint_uses WHERE attempt_id=a.id) AS hints_used "
+    "FROM attempts a JOIN players p ON p.id=a.player_id JOIN quizzes qz ON qz.id=a.quiz_id")
+
+
+def attempt_rows(conn, where: str = "", args: tuple = ()) -> list:
+    return conn.execute(ATTEMPT_ROWS + where, args).fetchall()
+
+
+def best_per_quiz(rows) -> dict:
+    """{(player_id, quiz_id): best counted attempt}: most correct, then fewest hints, then earliest."""
+    best = {}
+    for r in sorted((r for r in rows if not r["is_uploader"]), key=lambda r: r["started_at"]):
+        k = (r["player_id"], r["quiz_id"])
+        if k not in best or (r["correct"], -r["hints_used"]) > (best[k]["correct"], -best[k]["hints_used"]):
+            best[k] = r
+    return best
+
+
+def totals(rows) -> dict:
+    """player_id -> overall figures. ponytail: computed in Python over all attempts; fine at this
+    scale, move to SQL window functions if attempts reach the hundreds of thousands."""
+    out = {}
+    for (pid, _), r in best_per_quiz(rows).items():
+        t = out.setdefault(pid, {"username": r["username"], "total_correct": 0, "quizzes_played": 0, "attempts": 0})
+        t["total_correct"] += r["correct"]
+        t["quizzes_played"] += 1
+    for r in rows:
+        if not r["is_uploader"]:
+            out[r["player_id"]]["attempts"] += 1
+    return out
 
 
 @api.get("/players/{username}", response_model=PlayerDetail)
@@ -440,19 +561,13 @@ def get_player(username: str, conn=Depends(get_db)):
     player = conn.execute("SELECT id, username FROM players WHERE username=?", (name,)).fetchone()
     if not player:
         raise ApiError(404, "PLAYER_NOT_FOUND", "No player with that username.")
-    rows = conn.execute(
-        "SELECT a.id AS attempt_id, a.quiz_id, q.title AS quiz_title, a.started_at, a.finished_at, "
-        "(SELECT COUNT(*) FROM answers WHERE attempt_id=a.id AND correct=1) AS correct, "
-        "(SELECT COUNT(*) FROM questions WHERE quiz_id=a.quiz_id) AS total, "
-        "(SELECT COUNT(*) FROM hint_uses WHERE attempt_id=a.id) AS hints_used, "
-        f"{COUNTS} AS counts_for_leaderboard "
-        "FROM attempts a JOIN quizzes q ON q.id=a.quiz_id WHERE a.player_id=? "
-        "ORDER BY a.started_at DESC", (player["id"],)).fetchall()
-    attempts = [{**dict(r), "finished": r["finished_at"] is not None,
-                 "counts_for_leaderboard": bool(r["counts_for_leaderboard"])} for r in rows]
-    return {"username": name,
-            "total_correct": sum(a["correct"] for a in attempts if a["counts_for_leaderboard"]),
-            "quizzes_played": len(attempts), "attempts": attempts}
+    rows = attempt_rows(conn, " WHERE a.player_id=?", (player["id"],))
+    t = totals(rows).get(player["id"], {"total_correct": 0, "quizzes_played": 0})
+    attempts = [{**dict(r), "display_name": display_name(name, r["attempt_number"]),
+                 "finished": r["finished_at"] is not None, "counts_for_leaderboard": not r["is_uploader"]}
+                for r in sorted(rows, key=lambda r: (r["started_at"], r["attempt_number"]), reverse=True)]
+    return {"username": name, "total_correct": t["total_correct"], "quizzes_played": t["quizzes_played"],
+            "attempts": attempts}
 
 
 @api.post("/quizzes", response_model=UploadOut, status_code=202)
@@ -480,14 +595,15 @@ async def upload_quiz(request: Request):
         raise ApiError(429, "GENERATION_QUEUE_FULL", "Too many quizzes are being made. Try again shortly.",
                        retry_after=30)
     quiz_id = os.path.basename(path).rsplit(".", 1)[0]
-    name = display_name(upload_name, ext)
+    name = clean_filename(upload_name, ext)
+    edit_key = secrets.token_urlsafe(32)  # shown once; only the hash is stored
     try:
         conn = db.connect(s.db_path)
         try:
             conn.execute(
                 "INSERT INTO quizzes (id, title, source_filename, source_type, stored_path, status, "
-                "ai_mode, created_at, uploader_ip) VALUES (?,?,?,?,?, 'processing', ?, ?, ?)",
-                (quiz_id, name, name, ext, path, ai.ai_mode(), db.now(), ip))
+                "ai_mode, created_at, uploader_ip, edit_key_hash) VALUES (?,?,?,?,?, 'processing', ?, ?, ?, ?)",
+                (quiz_id, name, name, ext, path, ai.ai_mode(), db.now(), ip, hash_token(edit_key)))
         finally:
             conn.close()
         gen.submit(quiz_id, path, ext)
@@ -496,7 +612,7 @@ async def upload_quiz(request: Request):
         with suppress(FileNotFoundError):
             os.remove(path)
         raise
-    return {"id": quiz_id, "status": "processing"}
+    return {"id": quiz_id, "status": "processing", "edit_key": edit_key}
 
 
 async def _receive_upload(request: Request, s: Settings):
@@ -546,7 +662,8 @@ def get_quiz(quiz_id: str, conn=Depends(get_db)):
 
 
 @api.post("/quizzes/{quiz_id}/attempts", response_model=AttemptStartOut, status_code=201)
-def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(get_db)):
+def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(get_db),
+                  edit_key: Optional[str] = EditKey):
     s: Settings = request.app.state.settings
     ai = require_ai()
     persona_id = body.quizmaster_id or ai.DEFAULT_PERSONA
@@ -555,39 +672,36 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
                        {"fields": [{"field": "quizmaster_id", "issue": "unknown"}]})
     name = normalize_username(body.username)
     ip = client_ip(request)
+    request.app.state.limiter.hit(f"attempt:{ip}", *s.attempt_start_rate, "attempt_starts")
     token = secrets.token_urlsafe(32)
     attempt_id = new_id("a")
-    with db.tx(conn):
+    with db.tx(conn):  # BEGIN IMMEDIATE: number allocation and question snapshot can't race a swap
         player = conn.execute("SELECT id FROM players WHERE username=?", (name,)).fetchone()
         if not player:
             raise ApiError(404, "PLAYER_NOT_FOUND", "No player with that username.")
-        quiz = conn.execute("SELECT status FROM quizzes WHERE id=?", (quiz_id,)).fetchone()
+        quiz = conn.execute("SELECT status, version, uploader_ip, edit_key_hash FROM quizzes WHERE id=?",
+                            (quiz_id,)).fetchone()
         if not quiz:
             raise ApiError(404, "QUIZ_NOT_FOUND", "Quiz not found.")
         if quiz["status"] != "ready":
             raise ApiError(409, "QUIZ_NOT_READY", "This quiz can't be played yet.", {"status": quiz["status"]})
-        exists = conn.execute("SELECT 1 FROM attempts WHERE player_id=? AND quiz_id=?",
-                              (player["id"], quiz_id)).fetchone()
-        if exists:
-            raise ApiError(409, "ATTEMPT_EXISTS", "You already have an attempt for this quiz.")
-        ip_count = conn.execute("SELECT COUNT(*) FROM attempts WHERE quiz_id=? AND client_ip=?",
-                                (quiz_id, ip)).fetchone()[0]
-        if ip_count >= s.attempts_per_ip_per_quiz:
-            # Permanent per quiz; Retry-After is required on 429s, so send a day.
-            raise ApiError(429, "RATE_LIMITED", "Too many attempts at this quiz from your network.",
-                           {"limit": "attempts"}, retry_after=86400)
-        try:
-            conn.execute(
-                "INSERT INTO attempts (id, player_id, quiz_id, quizmaster_id, token_hash, client_ip, "
-                "hints_total, started_at) VALUES (?,?,?,?,?,?,?,?)",
-                (attempt_id, player["id"], quiz_id, persona_id, hash_token(token), ip,
-                 s.hints_per_quiz, db.now()))
-        except sqlite3.IntegrityError:
-            raise ApiError(409, "ATTEMPT_EXISTS", "You already have an attempt for this quiz.")
-    questions = conn.execute("SELECT * FROM questions WHERE quiz_id=? ORDER BY number", (quiz_id,)).fetchall()
+        number = conn.execute("SELECT COALESCE(MAX(attempt_number), 0) + 1 FROM attempts "
+                              "WHERE player_id=? AND quiz_id=?", (player["id"], quiz_id)).fetchone()[0]
+        is_uploader = key_matches(quiz["edit_key_hash"], edit_key) or (
+            quiz["uploader_ip"] is not None and quiz["uploader_ip"] == ip)  # wrong key: silently ignored
+        conn.execute(
+            "INSERT INTO attempts (id, player_id, quiz_id, quizmaster_id, token_hash, client_ip, "
+            "hints_total, started_at, attempt_number, quiz_version, is_uploader) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (attempt_id, player["id"], quiz_id, persona_id, hash_token(token), ip,
+             s.hints_per_quiz, db.now(), number, quiz["version"], int(is_uploader)))
+        questions = conn.execute("SELECT * FROM questions WHERE quiz_id=? AND superseded=0 ORDER BY number",
+                                 (quiz_id,)).fetchall()
+        conn.executemany("INSERT INTO attempt_questions (attempt_id, question_id) VALUES (?,?)",
+                         [(attempt_id, q["id"]) for q in questions])
     meta = persona_meta(persona_id)
     return {
         "attempt_id": attempt_id, "attempt_token": token, "quiz_id": quiz_id,
+        "attempt_number": number, "display_name": display_name(name, number), "quiz_version": quiz["version"],
         "quizmaster": {"id": persona_id, "name": meta["name"],
                        "intro": persona_lines(conn, quiz_id, persona_id)["intro"]},
         "hints_total": s.hints_per_quiz, "hints_remaining": s.hints_per_quiz,
@@ -608,7 +722,8 @@ def resume_attempt(attempt_id: str, token: Optional[str] = Token, conn=Depends(g
             (attempt_id,)):
         spent[r["question_id"]].append({"level": r["level"], "text": r["text"]})
     questions = []
-    for q in conn.execute("SELECT * FROM questions WHERE quiz_id=? ORDER BY number", (a["quiz_id"],)):
+    for q in conn.execute("SELECT q.* FROM questions q JOIN attempt_questions aq ON aq.question_id=q.id "
+                          "WHERE aq.attempt_id=? ORDER BY q.number", (attempt_id,)):
         ans = answers.get(q["id"])
         questions.append(question_out(q) | {
             "hints": spent[q["id"]],
@@ -619,6 +734,8 @@ def resume_attempt(attempt_id: str, token: Optional[str] = Token, conn=Depends(g
         })
     return {
         "attempt_id": attempt_id, "quiz_id": a["quiz_id"], "username": a["username"],
+        "attempt_number": a["attempt_number"], "display_name": display_name(a["username"], a["attempt_number"]),
+        "quiz_version": a["quiz_version"],
         "finished": a["finished_at"] is not None,
         "quizmaster": {"id": a["quizmaster_id"], "name": persona_meta(a["quizmaster_id"])["name"],
                        "intro": lines["intro"]},
@@ -626,6 +743,10 @@ def resume_attempt(attempt_id: str, token: Optional[str] = Token, conn=Depends(g
         "hints_remaining": a["hints_total"] - hints_used(conn, attempt_id),
         "questions": questions,
     }
+
+
+def snapshot_total(conn, attempt_id: str) -> int:
+    return conn.execute("SELECT COUNT(*) FROM attempt_questions WHERE attempt_id=?", (attempt_id,)).fetchone()[0]
 
 
 @api.post("/attempts/{attempt_id}/answers", response_model=AnswerOut)
@@ -642,7 +763,7 @@ def answer(attempt_id: str, body: AnswerIn, token: Optional[str] = Token, conn=D
         except sqlite3.IntegrityError:
             raise ApiError(409, "ALREADY_ANSWERED", "You already answered this question.")
         answered = conn.execute("SELECT COUNT(*) FROM answers WHERE attempt_id=?", (attempt_id,)).fetchone()[0]
-        total = conn.execute("SELECT COUNT(*) FROM questions WHERE quiz_id=?", (a["quiz_id"],)).fetchone()[0]
+        total = snapshot_total(conn, attempt_id)
     lines = persona_lines(conn, a["quiz_id"], a["quizmaster_id"])
     return {
         "question_id": q["id"], "selected_index": body.selected_index, "correct": correct,
@@ -688,24 +809,46 @@ def finish(attempt_id: str, token: Optional[str] = Token, conn=Depends(get_db)):
                      (finished_at, attempt_id))
     correct = conn.execute("SELECT COUNT(*) FROM answers WHERE attempt_id=? AND correct=1",
                            (attempt_id,)).fetchone()[0]
-    total = conn.execute("SELECT COUNT(*) FROM questions WHERE quiz_id=?", (a["quiz_id"],)).fetchone()[0]
+    total = snapshot_total(conn, attempt_id)
     ratio = correct / total if total else 0
     tier = "high" if ratio >= 0.8 else "mid" if ratio >= 0.5 else "low"
     verdict = persona_lines(conn, a["quiz_id"], a["quizmaster_id"])["verdicts"].get(tier, "")
     return {"attempt_id": attempt_id, "quiz_id": a["quiz_id"], "correct": correct, "total": total,
-            "hints_used": hints_used(conn, attempt_id), "verdict": verdict, "finished_at": finished_at}
+            "hints_used": hints_used(conn, attempt_id), "verdict": verdict, "finished_at": finished_at,
+            "display_name": display_name(a["username"], a["attempt_number"])}
+
+
+def with_ranks(items: list, key) -> None:
+    """Competition ranking (1,1,3): ties on key() share the first position."""
+    for i, it in enumerate(items):
+        it["rank"] = items[i - 1]["rank"] if i and key(items[i - 1]) == key(it) else i + 1
+
+
+@api.get("/quizzes/{quiz_id}/leaderboard", response_model=QuizLeaderboardOut)
+def quiz_leaderboard(quiz_id: str, limit: int = Query(50, ge=1, le=100), conn=Depends(get_db)):
+    if not conn.execute("SELECT 1 FROM quizzes WHERE id=?", (quiz_id,)).fetchone():
+        raise ApiError(404, "QUIZ_NOT_FOUND", "Quiz not found.")
+    rows = [r for r in attempt_rows(conn, " WHERE a.quiz_id=?", (quiz_id,))
+            if r["answered"] or r["finished_at"]]  # empty abandoned attempts stay hidden
+    # unfinished sorts after finished on a full tie; each row keeps its own total (edits can change it)
+    def key(r):
+        return (-r["correct"], r["hints_used"], r["finished_at"] is None, r["finished_at"] or "")
+    counted = sorted((r for r in rows if not r["is_uploader"]), key=key)
+    owners = sorted((r for r in rows if r["is_uploader"]), key=key)
+    entries = [{**dict(r), "display_name": display_name(r["username"], r["attempt_number"]),
+                "finished_at": r["finished_at"], "counts_for_leaderboard": True, "_k": key(r)} for r in counted]
+    with_ranks(entries, lambda e: e["_k"])
+    entries += [{**dict(r), "display_name": display_name(r["username"], r["attempt_number"]),
+                 "rank": None, "counts_for_leaderboard": False} for r in owners]
+    return {"entries": entries[:limit]}
 
 
 @api.get("/leaderboard", response_model=LeaderboardOut)
 def leaderboard(limit: int = Query(50, ge=1, le=100), conn=Depends(get_db)):
-    rows = conn.execute(
-        "WITH t AS (SELECT p.username, COUNT(a.id) AS quizzes_played, "
-        "  SUM((SELECT COUNT(*) FROM answers an WHERE an.attempt_id=a.id AND an.correct=1)) AS total_correct "
-        "  FROM players p JOIN attempts a ON a.player_id=p.id JOIN quizzes q ON q.id=a.quiz_id "
-        f"  WHERE {COUNTS} GROUP BY p.id) "
-        "SELECT RANK() OVER (ORDER BY total_correct DESC, quizzes_played ASC) AS rank, * FROM t "
-        "ORDER BY total_correct DESC, quizzes_played ASC, username ASC LIMIT ?", (limit,)).fetchall()
-    return {"entries": [dict(r) for r in rows]}
+    entries = sorted(totals(attempt_rows(conn)).values(),
+                     key=lambda t: (-t["total_correct"], t["quizzes_played"], t["username"]))
+    with_ranks(entries, lambda t: (t["total_correct"], t["quizzes_played"]))
+    return {"entries": entries[:limit]}
 
 
 @api.get("/quizzes/{quiz_id}/cost")
@@ -718,6 +861,221 @@ def quiz_cost(quiz_id: str, conn=Depends(get_db)):
 @api.get("/costs")
 def costs():
     return require_ai().costs_summary()
+
+
+# ---------------------------------------------------------------- owner endpoints
+
+def full_question(conn, q) -> dict:
+    hints = conn.execute("SELECT level, text FROM hints WHERE question_id=? ORDER BY level", (q["id"],)).fetchall()
+    return {"id": q["id"], "number": q["number"], "text": q["text"], "options": json.loads(q["options"]),
+            "correct_index": q["correct_index"], "source_quote": q["source_quote"],
+            "source_location": json.loads(q["source_location"]), "hints": [dict(h) for h in hints]}
+
+
+def current_questions(conn, quiz_id: str) -> list:
+    return conn.execute("SELECT * FROM questions WHERE quiz_id=? AND superseded=0 ORDER BY number",
+                        (quiz_id,)).fetchall()
+
+
+def busy(status: str) -> ApiError:
+    return ApiError(409, "QUIZ_BUSY", "This quiz is being changed right now. Try again in a moment.",
+                    {"status": status})
+
+
+@contextmanager
+def editing(request: Request, conn, quiz_id: str):
+    """One in-flight question edit per quiz (in-memory: single process), and none during a whole
+    regeneration. The flag is set before the DB check so it and regenerate_quiz can't both miss each other."""
+    st = request.app.state
+    with st.edit_lock:
+        if quiz_id in st.edit_busy:
+            raise busy("editing")
+        st.edit_busy.add(quiz_id)
+    try:
+        if conn.execute("SELECT regenerating FROM quizzes WHERE id=?", (quiz_id,)).fetchone()[0]:
+            raise busy("regenerating")
+        yield
+    finally:
+        with st.edit_lock:
+            st.edit_busy.discard(quiz_id)
+
+
+def swap_question(conn, quiz_id: str, old_id: str, q) -> dict:
+    """Supersede old_id and insert the new row with the same number, atomically. Rechecks everything
+    under the write lock: the AI call may have taken a while."""
+    if len(q.options) != 4 or len(q.hints) != 3:
+        raise ApiError(503, "AI_UNAVAILABLE", "The quiz generator returned an unusable question.")
+    with db.tx(conn):
+        old = conn.execute("SELECT * FROM questions WHERE id=? AND quiz_id=? AND superseded=0",
+                           (old_id, quiz_id)).fetchone()
+        if not old:
+            raise ApiError(404, "QUESTION_NOT_FOUND", "That question was already changed. Reload the editor.",
+                           {"reason": "superseded"})
+        if conn.execute("SELECT regenerating FROM quizzes WHERE id=?", (quiz_id,)).fetchone()[0]:
+            raise busy("regenerating")
+        new_id_ = new_id("qn")
+        conn.execute("UPDATE questions SET superseded=1 WHERE id=?", (old_id,))
+        conn.execute(
+            "INSERT INTO questions (id, quiz_id, number, text, options, correct_index, source_quote, "
+            "source_location) VALUES (?,?,?,?,?,?,?,?)",
+            (new_id_, quiz_id, old["number"], q.text, json.dumps(q.options), int(q.correct_index),
+             q.source_quote, json.dumps(q.source_location)))
+        conn.executemany("INSERT INTO hints (question_id, level, text) VALUES (?,?,?)",
+                         [(new_id_, lvl, h) for lvl, h in enumerate(q.hints, start=1)])
+    return full_question(conn, conn.execute("SELECT * FROM questions WHERE id=?", (new_id_,)).fetchone())
+
+
+def current_question(conn, quiz_id: str, question_id: str):
+    q = conn.execute("SELECT * FROM questions WHERE id=? AND quiz_id=? AND superseded=0",
+                     (question_id, quiz_id)).fetchone()
+    if not q:
+        stale = conn.execute("SELECT 1 FROM questions WHERE id=? AND quiz_id=?", (question_id, quiz_id)).fetchone()
+        raise ApiError(404, "QUESTION_NOT_FOUND", "Not a current question of this quiz."
+                       + (" It was changed; reload the editor." if stale else ""),
+                       {"reason": "superseded"} if stale else None)
+    return q
+
+
+@api.get("/quizzes/{quiz_id}/edit", response_model=EditOut)
+def edit_view(quiz_id: str, conn=Depends(get_db), key: Optional[str] = EditKey):
+    quiz = require_owner(conn, quiz_id, key)
+    require_ready(quiz)
+    return {"quiz": quiz_out(quiz), "questions": [full_question(conn, q) for q in current_questions(conn, quiz_id)]}
+
+
+@api.post("/quizzes/{quiz_id}/regenerate", response_model=RegenOut, status_code=202)
+def regenerate_quiz(quiz_id: str, request: Request, conn=Depends(get_db), key: Optional[str] = EditKey):
+    st = request.app.state
+    quiz = require_owner(conn, quiz_id, key)
+    require_ready(quiz)
+    ai = require_ai()
+    if quiz["regenerating"]:
+        raise busy("regenerating")
+    if ai.ai_mode() == "live" and not ai.generation_available():
+        raise ApiError(503, "BUDGET_EXHAUSTED", "The AI budget is used up; no new work can be started.",
+                       {"provider": "openrouter"})
+    gen: worker.Generator = st.gen
+    if not gen.try_reserve():
+        raise ApiError(429, "GENERATION_QUEUE_FULL", "Too many quizzes are being made. Try again shortly.",
+                       retry_after=30)
+    claimed = False
+    try:
+        # Atomic claim: of two concurrent calls exactly one flips 0 -> 1.
+        claimed = conn.execute("UPDATE quizzes SET regenerating=1, last_regen_error=NULL "
+                               "WHERE id=? AND regenerating=0 AND status='ready'", (quiz_id,)).rowcount == 1
+        if not claimed:
+            raise busy("regenerating")
+        with st.edit_lock:
+            question_edit_running = quiz_id in st.edit_busy
+        if question_edit_running:
+            raise busy("editing")
+        st.limiter.hit(f"regen:{quiz_id}", *st.settings.regen_rate, "regenerations")  # per quiz, not per IP
+        gen.submit(quiz_id, quiz["stored_path"], quiz["source_type"], regen=True)
+    except BaseException:
+        if claimed:
+            conn.execute("UPDATE quizzes SET regenerating=0 WHERE id=?", (quiz_id,))
+        gen.release()
+        raise
+    return {"id": quiz_id, "status": "ready", "regenerating": True}
+
+
+@api.post("/quizzes/{quiz_id}/questions/{question_id}/regenerate", response_model=QuestionFull)
+def regenerate_question(quiz_id: str, question_id: str, request: Request, conn=Depends(get_db),
+                        key: Optional[str] = EditKey):
+    st = request.app.state
+    quiz = require_owner(conn, quiz_id, key)
+    require_ready(quiz)
+    ai = require_ai()
+    with editing(request, conn, quiz_id):
+        current_question(conn, quiz_id, question_id)
+        if not st.gen.try_reserve():  # shares the generation cap with uploads and whole regenerations
+            raise ApiError(429, "GENERATION_QUEUE_FULL", "Too many quizzes are being made. Try again shortly.",
+                           retry_after=30)
+        try:
+            st.limiter.hit(f"regen:{quiz_id}", *st.settings.regen_rate, "regenerations")
+            cur = current_questions(conn, quiz_id)
+            avoid = [r["text"] for r in cur] + [r["source_quote"] for r in cur]
+            try:
+                new = ai.regenerate_question(quiz_id, quiz["stored_path"], quiz["source_type"], avoid,
+                                             filename=quiz["source_filename"])
+            except ai.BudgetExhausted:
+                raise ApiError(503, "BUDGET_EXHAUSTED", "The AI budget is used up; no new work can be started.",
+                               {"provider": "openrouter"})
+            except ai.QuizGenerationError:
+                raise ApiError(503, "AI_UNAVAILABLE", "Couldn't make a new question right now. Try again.")
+        finally:
+            st.gen.release()
+        return swap_question(conn, quiz_id, question_id, new)
+
+
+ISSUES = {"quote_not_found", "bad_options", "bad_correct_index", "hint_reveals_answer", "bad_hints",
+          "empty_text", "too_long"}
+
+
+@api.patch("/quizzes/{quiz_id}/questions/{question_id}", response_model=QuestionFull)
+def edit_question(quiz_id: str, question_id: str, body: QuestionPatch, request: Request,
+                  conn=Depends(get_db), key: Optional[str] = EditKey):
+    quiz = require_owner(conn, quiz_id, key)
+    require_ready(quiz)
+    ai = require_ai()
+    changes = body.model_dump(exclude_none=True)
+    if not changes:
+        raise ApiError(422, "VALIDATION_ERROR", "Send at least one field to change.",
+                       {"fields": [{"field": "body", "issue": "empty"}]})
+    with editing(request, conn, quiz_id):
+        old = current_question(conn, quiz_id, question_id)
+        cur = full_question(conn, old)
+        merged = {"text": cur["text"], "options": cur["options"], "correct_index": cur["correct_index"],
+                  "source_quote": cur["source_quote"], "hints": [h["text"] for h in cur["hints"]]} | changes
+        if all(merged[k] == v for k, v in (("text", cur["text"]), ("options", cur["options"]),
+                                           ("correct_index", cur["correct_index"]),
+                                           ("source_quote", cur["source_quote"]),
+                                           ("hints", [h["text"] for h in cur["hints"]]))):
+            return cur  # nothing really changed: no new row, no churn
+        try:
+            new = ai.validate_edit(quiz["stored_path"], quiz["source_type"], merged)
+        except ai.InvalidQuestion as e:
+            issues = [c for c in e.codes if c in ISSUES] or ["bad_options"]
+            raise ApiError(422, "INVALID_QUESTION", "That edit isn't valid.", {"issues": issues})
+        return swap_question(conn, quiz_id, question_id, new)
+
+
+@api.get("/quizzes/{quiz_id}/stats")
+def quiz_stats(quiz_id: str, conn=Depends(get_db), key: Optional[str] = EditKey):
+    quiz = require_owner(conn, quiz_id, key)
+    rows = [r for r in attempt_rows(conn, " WHERE a.quiz_id=?", (quiz_id,)) if r["answered"] or r["finished_at"]]
+    n = len(rows)
+    per_q = {r["id"]: r for r in conn.execute(
+        "SELECT q.id, "
+        "(SELECT COUNT(*) FROM answers WHERE question_id=q.id) AS answered, "
+        "(SELECT COUNT(*) FROM answers WHERE question_id=q.id AND correct=1) AS right, "
+        "(SELECT COUNT(*) FROM hint_uses WHERE question_id=q.id) AS hints_used "
+        "FROM questions q WHERE q.quiz_id=? AND q.superseded=0", (quiz_id,))}
+    questions = []
+    for q in current_questions(conn, quiz_id):
+        m = per_q[q["id"]]
+        questions.append({"id": q["id"], "number": q["number"], "text": q["text"], "answered": m["answered"],
+                          "percent_correct": round(100 * m["right"] / m["answered"], 1) if m["answered"] else None,
+                          "hints_used": m["hints_used"]})
+    cost = {"total_usd": 0, "make_usd": 0, "edit_usd": 0}
+    if worker.ai is not None:
+        try:
+            c = worker.ai.quiz_cost(quiz_id)
+            cost = {"total_usd": c.get("total_usd", 0), "make_usd": c.get("make", {}).get("total_usd", 0),
+                    "edit_usd": c.get("edit", {}).get("total_usd", 0)}
+        except Exception:
+            log.exception("quiz_cost failed for stats")
+    hints = sum(r["hints_used"] for r in rows)
+    pct = [100 * r["correct"] / r["total"] for r in rows if r["total"]]
+    return {
+        "quiz_id": quiz_id, "version": quiz["version"], "attempts": n,
+        "finished_attempts": sum(1 for r in rows if r["finished_at"]),
+        "unique_players": len({r["player_id"] for r in rows}),
+        "avg_correct": round(sum(r["correct"] for r in rows) / n, 2) if n else None,
+        "avg_percent": round(sum(pct) / len(pct), 1) if pct else None,
+        "hints": {"total_used": hints, "avg_per_attempt": round(hints / n, 2) if n else None},
+        "questions": questions, "cost": cost,
+    }
 
 
 # ---------------------------------------------------------------- app
@@ -767,6 +1125,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     app = FastAPI(title="The Quizmaster", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = s
     app.state.limiter = RateLimiter()
+    app.state.edit_lock = threading.Lock()
+    app.state.edit_busy = set()  # quiz ids with a question edit in flight
     app.include_router(api)
 
     @app.exception_handler(ApiError)

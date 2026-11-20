@@ -19,10 +19,11 @@ class Settings:
     allowed_extensions: frozenset[str]
     upload_rate: tuple[int, int]
     player_create_rate: tuple[int, int]
+    attempt_start_rate: tuple[int, int]
     max_concurrent_generations: int
     generation_queue_max: int
     hints_per_quiz: int
-    attempts_per_ip_per_quiz: int
+    regen_rate: tuple[int, int]
     trusted_proxies: tuple[str, ...]
     upload_timeout_s: float = 60.0
 
@@ -43,10 +44,11 @@ def load_settings() -> Settings:
         ) & {"pdf", "txt"},
         upload_rate=parse_rate(env("UPLOAD_RATE_LIMIT", "5/hour")),
         player_create_rate=parse_rate(env("PLAYER_CREATE_RATE_LIMIT", "30/hour")),
+        attempt_start_rate=parse_rate(env("ATTEMPT_START_RATE_LIMIT", "60/hour")),
         max_concurrent_generations=max(1, int(env("MAX_CONCURRENT_GENERATIONS", "2"))),
         generation_queue_max=max(0, int(env("GENERATION_QUEUE_MAX", "10"))),
         hints_per_quiz=int(env("HINTS_PER_QUIZ", "3")),
-        attempts_per_ip_per_quiz=int(env("ATTEMPTS_PER_IP_PER_QUIZ", "2")),
+        regen_rate=parse_rate(env("REGENERATIONS_PER_QUIZ", "10/hour")),
         upload_timeout_s=float(env("UPLOAD_TIMEOUT_S", "60")),
         trusted_proxies=tuple(p.strip() for p in env("TRUSTED_PROXIES", "").split(",") if p.strip()),
     )

@@ -1,0 +1,577 @@
+"""v2: edit key, unlimited attempts, owner edits/regeneration, stats, boards, v1 migration."""
+import sqlite3
+import threading
+import time
+
+import pytest
+
+from app import db, main
+from conftest import N_QUESTIONS, QuizGenerationError, BudgetExhausted, owner, ready_quiz, start, tok, upload_txt, wait_quiz
+
+QUOTE = "Some plain text."
+
+
+def ans(c, s, idx, choice):
+    q = s["questions"][idx]
+    return c.post(f"/api/attempts/{s['attempt_id']}/answers", headers=tok(s),
+                  json={"question_id": q["id"], "selected_index": choice})
+
+
+def play(c, qid, user, n_correct, ip="10.0.0.5", **kw):
+    s = start(c, qid, user, ip=ip, **kw).json()
+    for i in range(n_correct):
+        ans(c, s, i, i % 4)  # fake quiz: question i's correct index is i % 4
+    return s
+
+
+def edit_view(c, qid):
+    return c.get(f"/api/quizzes/{qid}/edit", headers=owner(c)).json()
+
+
+def patch(c, qid, question_id, body, headers=None):
+    return c.patch(f"/api/quizzes/{qid}/questions/{question_id}", json=body, headers=headers or owner(c))
+
+
+# ------------------------------------------------------------ edit key / owner auth
+
+def test_upload_returns_key_stored_hashed(client):
+    r = upload_txt(client)
+    key = r.json()["edit_key"]
+    assert len(key) == 43
+    wait_quiz(client, r.json()["id"])
+    conn = db.connect(client.app.state.settings.db_path)
+    stored = conn.execute("SELECT edit_key_hash FROM quizzes").fetchone()[0]
+    assert stored and key not in stored
+    assert "edit_key" not in client.get(f"/api/quizzes/{r.json()['id']}").text
+
+
+def test_owner_endpoints_404_without_oracle(client):
+    qid = ready_quiz(client)
+    q0 = edit_view(client, qid)["questions"][0]["id"]
+    unknown = client.get("/api/quizzes/q_nope/edit", headers=owner(client))
+    calls = [("get", f"/api/quizzes/{qid}/edit"), ("get", f"/api/quizzes/{qid}/stats"),
+             ("post", f"/api/quizzes/{qid}/regenerate"),
+             ("post", f"/api/quizzes/{qid}/questions/{q0}/regenerate"),
+             ("patch", f"/api/quizzes/{qid}/questions/{q0}")]
+    for method, url in calls:
+        for h in ({}, {"X-Edit-Key": "wrong"}, {"X-Edit-Key": ""}):
+            r = getattr(client, method)(url, headers=h, **({"json": {"text": "x"}} if method == "patch" else {}))
+            assert r.status_code == 404 and r.json() == unknown.json(), (url, h)
+    assert "SECRET_" not in client.get(f"/api/quizzes/{qid}").text
+
+
+def test_edit_key_compare_is_constant_time_and_no_owner_for_missing_hash():
+    h = main.hash_token("k" * 43)
+    assert main.key_matches(h, "k" * 43)
+    assert not main.key_matches(h, "k" * 42) and not main.key_matches(h, None) and not main.key_matches(h, "")
+    assert not main.key_matches(None, "anything") and not main.key_matches(None, None)
+    assert not main.key_matches("", "")
+    import inspect
+    assert "compare_digest" in inspect.getsource(main.key_matches)
+
+
+def test_edit_view_shows_answers_to_owner_only(client):
+    qid = ready_quiz(client)
+    v = edit_view(client, qid)
+    assert v["quiz"]["id"] == qid and len(v["questions"]) == N_QUESTIONS
+    q = v["questions"][1]
+    assert q["correct_index"] == 1 and q["source_quote"] == "SECRET_QUOTE_1"
+    assert [h["level"] for h in q["hints"]] == [1, 2, 3]
+
+
+def test_edit_requires_ready_quiz(client, fake_ai):
+    fake_ai.generate_quiz = lambda *a, **k: (_ for _ in ()).throw(QuizGenerationError("scanned", "x"))
+    r = upload_txt(client)
+    wait_quiz(client, r.json()["id"])
+    h = {"X-Edit-Key": r.json()["edit_key"]}
+    resp = client.get(f"/api/quizzes/{r.json()['id']}/edit", headers=h)
+    assert resp.status_code == 409 and resp.json()["error"]["code"] == "QUIZ_NOT_READY"
+
+
+# ------------------------------------------------------------ attempts / numbering / uploader
+
+def test_unlimited_attempts_numbered(client):
+    qid = ready_quiz(client)
+    got = [start(client, qid, "Rahul", ip="10.0.0.5").json() for _ in range(3)]
+    assert [(g["attempt_number"], g["display_name"]) for g in got] == [
+        (1, "rahul"), (2, "rahul (2)"), (3, "rahul (3)")]
+    assert all(g["quiz_version"] == 1 for g in got)
+    other = start(client, qid, "someone", ip="10.0.0.5").json()
+    assert other["attempt_number"] == 1  # numbering is per player
+    r = client.get(f"/api/attempts/{got[1]['attempt_id']}", headers=tok(got[1])).json()
+    assert (r["attempt_number"], r["display_name"]) == (2, "rahul (2)")
+    fin = client.post(f"/api/attempts/{got[2]['attempt_id']}/finish", headers=tok(got[2])).json()
+    assert fin["display_name"] == "rahul (3)"
+    p = client.get("/api/players/rahul").json()
+    assert [a["display_name"] for a in p["attempts"]][0:3] == ["rahul (3)", "rahul (2)", "rahul"]
+
+
+def test_attempt_number_race(client):
+    qid = ready_quiz(client)
+    client.post("/api/players", json={"username": "racer"})
+    out, barrier = [], threading.Barrier(8)
+
+    def go():
+        barrier.wait()
+        out.append(client.post(f"/api/quizzes/{qid}/attempts", json={"username": "racer"},
+                               headers={"X-Forwarded-For": "10.0.0.5"}))
+
+    ts = [threading.Thread(target=go) for _ in range(8)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert [r.status_code for r in out] == [201] * 8
+    assert sorted(r.json()["attempt_number"] for r in out) == list(range(1, 9))
+    conn = db.connect(client.app.state.settings.db_path)
+    with pytest.raises(sqlite3.IntegrityError):  # the DB constraint, not just the code
+        conn.execute("INSERT INTO attempts (id, player_id, quiz_id, quizmaster_id, token_hash, client_ip, "
+                     "hints_total, started_at, attempt_number) SELECT 'dup', player_id, quiz_id, quizmaster_id, "
+                     "token_hash, client_ip, hints_total, started_at, 1 FROM attempts LIMIT 1")
+
+
+def test_uploader_detection(client):
+    qid = ready_quiz(client)
+    by_key = start(client, qid, "ownerkey", ip="10.0.0.9", ).json()  # no key: counts
+    keyed = client.post(f"/api/quizzes/{qid}/attempts", json={"username": "ownerkey"},
+                        headers={**owner(client), "X-Forwarded-For": "10.0.0.9"})
+    wrong = client.post(f"/api/quizzes/{qid}/attempts", json={"username": "ownerkey"},
+                        headers={"X-Edit-Key": "nope", "X-Forwarded-For": "10.0.0.9"})
+    same_ip = start(client, qid, "ownerip", ip="testclient")  # uploader_ip is the test peer
+    assert keyed.status_code == wrong.status_code == same_ip.status_code == 201
+    flags = {a["display_name"]: a["counts_for_leaderboard"] for a in client.get("/api/players/ownerkey").json()["attempts"]}
+    assert flags == {"ownerkey": True, "ownerkey (2)": False, "ownerkey (3)": True}  # wrong key ignored
+    assert client.get("/api/players/ownerip").json()["attempts"][0]["counts_for_leaderboard"] is False
+
+
+# ------------------------------------------------------------ boards
+
+def test_overall_best_per_quiz_not_farmable(client):
+    q1, q2 = ready_quiz(client), ready_quiz(client)
+    for _ in range(5):
+        play(client, q1, "farmer", 2)           # five replays at 2 correct
+    play(client, q1, "farmer", 3)               # improving raises the total by 1 only
+    play(client, q2, "farmer", 1)
+    e = client.get("/api/leaderboard").json()["entries"][0]
+    assert (e["username"], e["total_correct"], e["quizzes_played"], e["attempts"]) == ("farmer", 4, 2, 7)
+    p = client.get("/api/players/farmer").json()
+    assert (p["total_correct"], p["quizzes_played"]) == (4, 2)
+
+
+def test_overall_best_prefers_fewer_hints_and_skips_uploader(client):
+    qid = ready_quiz(client)
+    s = play(client, qid, "hinty", 2)
+    client.post(f"/api/attempts/{s['attempt_id']}/questions/{s['questions'][4]['id']}/hint", headers=tok(s))
+    play(client, qid, "hinty", 2)
+    play(client, qid, "owner1", 5, ip="testclient")  # uploader IP: excluded
+    entries = client.get("/api/leaderboard").json()["entries"]
+    assert [e["username"] for e in entries] == ["hinty"] and entries[0]["total_correct"] == 2
+
+
+def test_quiz_leaderboard_ranks_ties_uploader_and_hidden(client):
+    qid = ready_quiz(client)
+    a = play(client, qid, "aaa", 3)
+    client.post(f"/api/attempts/{a['attempt_id']}/finish", headers=tok(a))
+    b = play(client, qid, "bbb", 3)                      # unfinished: sorts after aaa on a full tie
+    c = play(client, qid, "ccc", 4)
+    play(client, qid, "ccc", 4)                          # second attempt, same score
+    start(client, qid, "ghost", ip="10.0.0.5")           # no answers, not finished: hidden
+    own = play(client, qid, "boss", 5, ip="testclient")  # uploader: listed, rank null, last
+    entries = client.get(f"/api/quizzes/{qid}/leaderboard").json()["entries"]
+    got = [(e["rank"], e["display_name"]) for e in entries]
+    assert got == [(1, "ccc"), (1, "ccc (2)"), (3, "aaa"), (4, "bbb"), (None, "boss")], got
+    assert entries[-1]["counts_for_leaderboard"] is False and entries[0]["counts_for_leaderboard"] is True
+    assert "ghost" not in str(entries) and "correct_index" not in str(entries)
+    assert len(client.get(f"/api/quizzes/{qid}/leaderboard?limit=2").json()["entries"]) == 2
+    assert client.get("/api/quizzes/q_nope/leaderboard").json()["error"]["code"] == "QUIZ_NOT_FOUND"
+    assert client.get(f"/api/quizzes/{qid}/leaderboard?limit=0").status_code == 422
+
+
+def test_quiz_leaderboard_mixed_totals_after_edit(client):
+    qid = ready_quiz(client)
+    old = play(client, qid, "oldtimer", 3)
+    client.post(f"/api/attempts/{old['attempt_id']}/finish", headers=tok(old))
+    client.post(f"/api/quizzes/{qid}/regenerate", headers=owner(client))  # same-size quiz: totals equal
+    # shrink the current version by direct DB surgery to simulate a different question count
+    _wait_regen(client, qid)
+    conn = db.connect(client.app.state.settings.db_path)
+    conn.execute("UPDATE questions SET superseded=1 WHERE quiz_id=? AND superseded=0 AND number=5", (qid,))
+    new = play(client, qid, "newbie", 3)
+    totals = {e["display_name"]: (e["total"], e["quiz_version"]) for e in client.get(
+        f"/api/quizzes/{qid}/leaderboard").json()["entries"]}
+    assert totals == {"oldtimer": (5, 1), "newbie": (4, 2)}
+
+
+# ------------------------------------------------------------ hand edits
+
+def test_patch_creates_new_row_and_keeps_score_for_in_progress_attempt(client):
+    qid = ready_quiz(client)
+    live = start(client, qid, "playing", ip="10.0.0.5").json()
+    old_q = live["questions"][0]                      # fake: correct index 0
+    before = edit_view(client, qid)["questions"][0]
+    r = patch(client, qid, old_q["id"], {"text": "Edited?", "options": ["w", "x", "y", "z"], "correct_index": 3,
+                                         "source_quote": QUOTE})
+    assert r.status_code == 200, r.text
+    new = r.json()
+    assert new["id"] != old_q["id"] and new["number"] == 1 and new["correct_index"] == 3
+    assert new["hints"] == before["hints"]            # unspecified fields keep their value
+    # in-progress attempt still plays the original row, with the original answer key
+    r = ans(client, live, 0, 0)
+    assert r.json()["correct"] is True and r.json()["source_quote"] == "SECRET_QUOTE_0"
+    resume = client.get(f"/api/attempts/{live['attempt_id']}", headers=tok(live)).json()
+    assert resume["questions"][0]["text"] == "Question 0?" and resume["quiz_version"] == 1
+    fin = client.post(f"/api/attempts/{live['attempt_id']}/finish", headers=tok(live)).json()
+    assert (fin["correct"], fin["total"]) == (1, N_QUESTIONS)
+    # a new attempt gets the edited question; edit keeps old score, never deletes
+    fresh = start(client, qid, "fresh", ip="10.0.0.5").json()
+    assert fresh["questions"][0]["id"] == new["id"] and fresh["questions"][0]["text"] == "Edited?"
+    assert ans(client, fresh, 0, 3).json()["correct"] is True
+    assert client.get("/api/players/playing").json()["total_correct"] == 1
+    conn = db.connect(client.app.state.settings.db_path)
+    assert conn.execute("SELECT COUNT(*) FROM questions WHERE quiz_id=?", (qid,)).fetchone()[0] == N_QUESTIONS + 1
+    # hints of the superseded question still resolve for the old attempt
+    live2 = start(client, qid, "late", ip="10.0.0.5").json()
+    assert all(q["id"] != old_q["id"] for q in live2["questions"])
+
+
+def test_superseded_question_hint_and_double_answer_for_old_attempt(client):
+    qid = ready_quiz(client)
+    live = start(client, qid, "playing", ip="10.0.0.5").json()
+    q = live["questions"][1]
+    patch(client, qid, q["id"], {"text": "Edited?"})
+    h = client.post(f"/api/attempts/{live['attempt_id']}/questions/{q['id']}/hint", headers=tok(live))
+    assert h.status_code == 200 and h.json()["text"] == "SECRET_HINT_1_1"
+    assert ans(client, live, 1, 1).status_code == 200
+    assert ans(client, live, 1, 1).json()["error"]["code"] == "ALREADY_ANSWERED"
+
+
+@pytest.mark.parametrize("body,issue", [
+    ({"source_quote": "not in the document"}, "quote_not_found"),
+    ({"options": ["a", "a", "b", "c"]}, "bad_options"),
+])
+def test_patch_invalid_question(client, body, issue):
+    qid = ready_quiz(client)
+    q = edit_view(client, qid)["questions"][0]
+    r = patch(client, qid, q["id"], body)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "INVALID_QUESTION"
+    assert issue in r.json()["error"]["details"]["issues"]
+    assert edit_view(client, qid)["questions"][0]["id"] == q["id"]  # unchanged
+
+
+def test_patch_validation_noop_and_stale(client):
+    qid = ready_quiz(client)
+    q = edit_view(client, qid)["questions"][0]
+    assert patch(client, qid, q["id"], {}).json()["error"]["code"] == "VALIDATION_ERROR"
+    assert patch(client, qid, q["id"], {"correct_index": "1"}).status_code == 422
+    assert patch(client, qid, q["id"], {"correct_index": True}).status_code == 422
+    same = patch(client, qid, q["id"], {"text": q["text"]})  # nothing changes: same row back
+    assert same.status_code == 200 and same.json()["id"] == q["id"]
+    new = patch(client, qid, q["id"], {"text": "Changed?"}).json()
+    stale = patch(client, qid, q["id"], {"text": "Again?"})
+    assert stale.status_code == 404 and stale.json()["error"]["code"] == "QUESTION_NOT_FOUND"
+    assert stale.json()["error"]["details"]["reason"] == "superseded"
+    assert patch(client, qid, "qn_nope", {"text": "x"}).status_code == 404
+    assert patch(client, qid, new["id"], {"text": "Again?"}).status_code == 200
+
+
+def test_concurrent_edits_same_question_one_winner(client):
+    qid = ready_quiz(client)
+    q = edit_view(client, qid)["questions"][0]
+    out, barrier = [], threading.Barrier(6)
+
+    def go(i):
+        barrier.wait()
+        out.append(patch(client, qid, q["id"], {"text": f"Edit {i}?"}))
+
+    ts = [threading.Thread(target=go, args=(i,)) for i in range(6)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    codes = sorted(r.status_code for r in out)
+    assert codes.count(200) == 1 and set(codes) <= {200, 404, 409}, [r.text for r in out]
+    for r in out:
+        if r.status_code != 200:
+            assert r.json()["error"]["code"] in ("QUIZ_BUSY", "QUESTION_NOT_FOUND")
+    current = edit_view(client, qid)["questions"]
+    assert [c["number"] for c in current] == list(range(1, N_QUESTIONS + 1))  # one row per number
+
+
+def test_question_regenerate_and_concurrent_with_patch(client, fake_ai):
+    qid = ready_quiz(client)
+    q = edit_view(client, qid)["questions"][2]
+    gate, entered = threading.Event(), threading.Event()
+    real = fake_ai.regenerate_question
+    seen = {}
+
+    def slow(quiz_id, path, st, avoid, filename=None, **k):
+        seen["avoid"] = avoid
+        entered.set()
+        gate.wait(5)
+        return real(quiz_id, path, st, avoid, filename=filename)
+
+    fake_ai.regenerate_question = slow
+    box = {}
+    t = threading.Thread(target=lambda: box.update(r=client.post(
+        f"/api/quizzes/{qid}/questions/{q['id']}/regenerate", headers=owner(client))))
+    t.start()
+    assert entered.wait(5)
+    r = patch(client, qid, q["id"], {"text": "mid-flight?"})          # edit while regeneration runs
+    assert r.status_code == 409 and r.json()["error"]["code"] == "QUIZ_BUSY"
+    r = client.post(f"/api/quizzes/{qid}/regenerate", headers=owner(client))  # whole regen while one runs
+    assert r.status_code == 409 and r.json()["error"]["code"] == "QUIZ_BUSY"
+    assert not client.get(f"/api/quizzes/{qid}").json()["regenerating"]  # failed claim rolled back
+    gate.set()
+    t.join(5)
+    new = box["r"].json()
+    assert box["r"].status_code == 200 and new["id"] != q["id"] and new["number"] == 3
+    assert q["text"] in seen["avoid"] and q["source_quote"] in seen["avoid"]  # texts and quotes
+    assert [x["number"] for x in edit_view(client, qid)["questions"]] == [1, 2, 3, 4, 5]
+
+
+@pytest.mark.parametrize("exc,status,code", [
+    (BudgetExhausted(), 503, "BUDGET_EXHAUSTED"), (QuizGenerationError("ai_unavailable", "x"), 503, "AI_UNAVAILABLE")])
+def test_question_regenerate_failure_leaves_question(client, fake_ai, exc, status, code):
+    qid = ready_quiz(client)
+    q = edit_view(client, qid)["questions"][0]
+
+    def boom(*a, **k):
+        raise exc
+    fake_ai.regenerate_question = boom
+    r = client.post(f"/api/quizzes/{qid}/questions/{q['id']}/regenerate", headers=owner(client))
+    assert r.status_code == status and r.json()["error"]["code"] == code
+    assert edit_view(client, qid)["questions"][0]["id"] == q["id"]
+    assert client.app.state.edit_busy == set() and client.app.state.gen.pending == 0  # nothing leaked
+
+
+def test_question_regenerate_not_current_and_queue_full(make_client, fake_ai):
+    c = make_client(MAX_CONCURRENT_GENERATIONS=1, GENERATION_QUEUE_MAX=0)
+    qid = ready_quiz(c)
+    q = edit_view(c, qid)["questions"][0]
+    assert c.post(f"/api/quizzes/{qid}/questions/qn_nope/regenerate", headers=owner(c)).status_code == 404
+    c.app.state.gen.try_reserve()  # fill the only slot
+    r = c.post(f"/api/quizzes/{qid}/questions/{q['id']}/regenerate", headers=owner(c))
+    assert r.status_code == 429 and r.json()["error"]["code"] == "GENERATION_QUEUE_FULL"
+    assert "Retry-After" in r.headers
+    assert c.app.state.edit_busy == set()
+
+
+# ------------------------------------------------------------ whole-quiz regeneration
+
+def _wait_regen(c, qid, timeout=5.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        q = c.get(f"/api/quizzes/{qid}").json()
+        if not q["regenerating"]:
+            return q
+        time.sleep(0.02)
+    raise AssertionError("still regenerating")
+
+
+def test_whole_regeneration_keeps_old_attempt_playable(client, fake_ai):
+    qid = ready_quiz(client)
+    live = start(client, qid, "playing", ip="10.0.0.5").json()
+    gate = threading.Event()
+    real = fake_ai.generate_quiz
+    phases = []
+    fake_ai.generate_quiz = lambda *a, **k: (phases.append(k.get("phase")), gate.wait(5), real(*a, **k))[2]
+    r = client.post(f"/api/quizzes/{qid}/regenerate", headers=owner(client))
+    assert r.status_code == 202 and r.json() == {"id": qid, "status": "ready", "regenerating": True}
+    mid = client.get(f"/api/quizzes/{qid}").json()
+    assert mid["status"] == "ready" and mid["regenerating"] and mid["version"] == 1
+    # still playable on the old version, and edits are refused while it runs
+    assert start(client, qid, "during", ip="10.0.0.5").json()["quiz_version"] == 1
+    assert patch(client, qid, edit_view(client, qid)["questions"][0]["id"], {"text": "x?"}).json()["error"]["code"] == "QUIZ_BUSY"
+    assert client.post(f"/api/quizzes/{qid}/regenerate", headers=owner(client)).json()["error"]["code"] == "QUIZ_BUSY"
+    assert ans(client, live, 0, 0).json()["correct"] is True
+    gate.set()
+    done = _wait_regen(client, qid)
+    assert done["version"] == 2 and done["last_regen_error"] is None and done["question_count"] == N_QUESTIONS
+    assert phases[-1] == "edit"
+    # in-progress attempt finishes on its original questions; new attempt sees version 2
+    assert ans(client, live, 1, 1).json()["correct"] is True
+    fin = client.post(f"/api/attempts/{live['attempt_id']}/finish", headers=tok(live)).json()
+    assert (fin["correct"], fin["total"]) == (2, N_QUESTIONS)
+    new = start(client, qid, "after", ip="10.0.0.5").json()
+    assert new["quiz_version"] == 2 and new["questions"][0]["id"] != live["questions"][0]["id"]
+    assert client.get("/api/players/playing").json()["total_correct"] == 2
+
+
+def test_whole_regeneration_failure_keeps_old_version(client, fake_ai):
+    qid = ready_quiz(client)
+    old_ids = [q["id"] for q in edit_view(client, qid)["questions"]]
+
+    def boom(*a, **k):
+        raise QuizGenerationError("too_few_questions", "x")
+    fake_ai.generate_quiz = boom
+    assert client.post(f"/api/quizzes/{qid}/regenerate", headers=owner(client)).status_code == 202
+    q = _wait_regen(client, qid)
+    assert (q["status"], q["version"], q["last_regen_error"]) == ("ready", 1, "too_few_questions")
+    assert [x["id"] for x in edit_view(client, qid)["questions"]] == old_ids
+    assert start(client, qid, "okay1", ip="10.0.0.5").status_code == 201
+    fake_ai.generate_quiz = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("sk-or-SECRETKEY upstream"))
+    client.post(f"/api/quizzes/{qid}/regenerate", headers=owner(client))
+    q = _wait_regen(client, qid)
+    assert q["last_regen_error"] == "internal_error" and "SECRETKEY" not in str(q)
+
+
+def test_regenerate_rate_limit_per_quiz(make_client):
+    c = make_client(REGENERATIONS_PER_QUIZ="2/hour")
+    qid, other = ready_quiz(c), None
+    key = owner(c)
+    for _ in range(2):
+        assert c.post(f"/api/quizzes/{qid}/regenerate", headers=key).status_code == 202
+        _wait_regen(c, qid)
+    r = c.post(f"/api/quizzes/{qid}/regenerate", headers=key)
+    assert r.status_code == 429 and r.json()["error"]["details"]["limit"] == "regenerations"
+    assert int(r.headers["Retry-After"]) > 0
+    assert not c.get(f"/api/quizzes/{qid}").json()["regenerating"]  # refused call left no flag behind
+    q2 = ready_quiz(c)  # another quiz has its own budget, even from the same IP
+    assert c.post(f"/api/quizzes/{q2}/regenerate", headers=owner(c)).status_code == 202
+
+
+def test_regenerate_while_queue_full(make_client, fake_ai):
+    c = make_client(MAX_CONCURRENT_GENERATIONS=1, GENERATION_QUEUE_MAX=0)
+    qid = ready_quiz(c)
+    gate = threading.Event()
+    real = fake_ai.generate_quiz
+    fake_ai.generate_quiz = lambda *a, **k: (gate.wait(5), real(*a, **k))[1]
+    blocker = upload_txt(c).json()["id"]  # occupies the only slot
+    r = c.post(f"/api/quizzes/{qid}/regenerate", headers=owner(c))
+    assert r.status_code == 429 and r.json()["error"]["code"] == "GENERATION_QUEUE_FULL"
+    assert not c.get(f"/api/quizzes/{qid}").json()["regenerating"]
+    gate.set()
+    wait_quiz(c, blocker)
+    assert c.post(f"/api/quizzes/{qid}/regenerate", headers=owner(c)).status_code == 202
+
+
+def test_regenerate_budget_exhausted_in_live_mode(client, fake_ai):
+    qid = ready_quiz(client)
+    fake_ai.ai_mode = lambda: "live"
+    fake_ai.generation_available = lambda: False
+    r = client.post(f"/api/quizzes/{qid}/regenerate", headers=owner(client))
+    assert r.status_code == 503 and r.json()["error"]["code"] == "BUDGET_EXHAUSTED"
+    assert not client.get(f"/api/quizzes/{qid}").json()["regenerating"]
+
+
+def test_restart_clears_interrupted_regeneration(tmp_path, make_client):
+    c = make_client()
+    qid = ready_quiz(c)
+    conn = db.connect(c.app.state.settings.db_path)
+    conn.execute("UPDATE quizzes SET regenerating=1")
+    conn.close()
+    db.init_db(c.app.state.settings.db_path)  # what startup does
+    q = c.get(f"/api/quizzes/{qid}").json()
+    assert (q["regenerating"], q["last_regen_error"], q["status"]) == (False, "interrupted", "ready")
+
+
+# ------------------------------------------------------------ stats
+
+def test_stats_zero_attempts(client):
+    qid = ready_quiz(client)
+    start(client, qid, "ghost", ip="10.0.0.5")  # abandoned empty attempt doesn't count
+    s = client.get(f"/api/quizzes/{qid}/stats", headers=owner(client)).json()
+    assert (s["attempts"], s["finished_attempts"], s["unique_players"]) == (0, 0, 0)
+    assert s["avg_correct"] is None and s["avg_percent"] is None
+    assert s["hints"] == {"total_used": 0, "avg_per_attempt": None}
+    assert len(s["questions"]) == N_QUESTIONS and all(q["percent_correct"] is None for q in s["questions"])
+    assert s["cost"] == {"total_usd": 0, "make_usd": 0, "edit_usd": 0} and s["version"] == 1
+
+
+def test_stats_numbers_and_edit_resets_question(client):
+    qid = ready_quiz(client)
+    a = play(client, qid, "pl1", 2)
+    client.post(f"/api/attempts/{a['attempt_id']}/questions/{a['questions'][3]['id']}/hint", headers=tok(a))
+    client.post(f"/api/attempts/{a['attempt_id']}/finish", headers=tok(a))
+    play(client, qid, "pl1", 4)
+    play(client, qid, "owner1", 5, ip="testclient")  # uploader attempts are included in stats
+    s = client.get(f"/api/quizzes/{qid}/stats", headers=owner(client)).json()
+    assert (s["attempts"], s["finished_attempts"], s["unique_players"]) == (3, 1, 2)
+    assert s["avg_correct"] == pytest.approx(11 / 3, abs=0.01) and s["avg_percent"] == pytest.approx(73.3, abs=0.1)
+    assert s["hints"] == {"total_used": 1, "avg_per_attempt": 0.33}
+    q = s["questions"]
+    assert (q[0]["answered"], q[0]["percent_correct"], q[3]["hints_used"]) == (3, 100.0, 1)
+    patch(client, qid, edit_view(client, qid)["questions"][0]["id"], {"text": "Edited?"})
+    s2 = client.get(f"/api/quizzes/{qid}/stats", headers=owner(client)).json()
+    assert (s2["questions"][0]["answered"], s2["questions"][0]["percent_correct"]) == (0, None)
+    assert s2["attempts"] == 3
+
+
+# ------------------------------------------------------------ v1 migration
+
+V1_SCHEMA = """
+CREATE TABLE players (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
+CREATE TABLE quizzes (id TEXT PRIMARY KEY, title TEXT NOT NULL, source_filename TEXT NOT NULL,
+  source_type TEXT NOT NULL CHECK (source_type IN ('pdf', 'txt')), stored_path TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('processing', 'ready', 'failed')), failure_code TEXT, failure_reason TEXT,
+  ai_mode TEXT NOT NULL, created_at TEXT NOT NULL, uploader_ip TEXT);
+CREATE TABLE questions (id TEXT PRIMARY KEY, quiz_id TEXT NOT NULL REFERENCES quizzes(id), number INTEGER NOT NULL,
+  text TEXT NOT NULL, options TEXT NOT NULL, correct_index INTEGER NOT NULL CHECK (correct_index BETWEEN 0 AND 3),
+  source_quote TEXT NOT NULL, source_location TEXT NOT NULL, UNIQUE (quiz_id, number));
+CREATE TABLE hints (question_id TEXT NOT NULL REFERENCES questions(id), level INTEGER NOT NULL CHECK (level BETWEEN 1 AND 3),
+  text TEXT NOT NULL, PRIMARY KEY (question_id, level));
+CREATE TABLE persona_lines (quiz_id TEXT NOT NULL REFERENCES quizzes(id), persona_id TEXT NOT NULL, intro TEXT NOT NULL,
+  correct_reactions TEXT NOT NULL, incorrect_reactions TEXT NOT NULL, verdicts TEXT NOT NULL, PRIMARY KEY (quiz_id, persona_id));
+CREATE TABLE attempts (id TEXT PRIMARY KEY, player_id INTEGER NOT NULL REFERENCES players(id),
+  quiz_id TEXT NOT NULL REFERENCES quizzes(id), quizmaster_id TEXT NOT NULL, token_hash TEXT NOT NULL,
+  client_ip TEXT NOT NULL, hints_total INTEGER NOT NULL, started_at TEXT NOT NULL, finished_at TEXT,
+  UNIQUE (player_id, quiz_id));
+CREATE INDEX attempts_quiz_ip ON attempts (quiz_id, client_ip);
+CREATE TABLE answers (attempt_id TEXT NOT NULL REFERENCES attempts(id), question_id TEXT NOT NULL REFERENCES questions(id),
+  selected_index INTEGER NOT NULL, correct INTEGER NOT NULL, answered_at TEXT NOT NULL, UNIQUE (attempt_id, question_id));
+CREATE TABLE hint_uses (attempt_id TEXT NOT NULL REFERENCES attempts(id), question_id TEXT NOT NULL REFERENCES questions(id),
+  level INTEGER NOT NULL, used_at TEXT NOT NULL, UNIQUE (attempt_id, question_id, level));
+CREATE TRIGGER hint_cap BEFORE INSERT ON hint_uses
+WHEN (SELECT COUNT(*) FROM hint_uses WHERE attempt_id = NEW.attempt_id) >= (SELECT hints_total FROM attempts WHERE id = NEW.attempt_id)
+BEGIN SELECT RAISE(ABORT, 'hint limit reached'); END;
+"""
+
+
+def make_v1_db(path, doc):
+    conn = sqlite3.connect(path)
+    conn.executescript(V1_SCHEMA)
+    conn.execute("INSERT INTO players VALUES (1,'alice','t'),(2,'owner','t')")
+    conn.execute("INSERT INTO quizzes (id,title,source_filename,source_type,stored_path,status,ai_mode,created_at,uploader_ip) VALUES ('q_v1','Old quiz','o.txt','txt',?,'ready','stub','2026-01-01T00:00:00Z','9.9.9.9')", (doc,))
+    for i in (1, 2):
+        conn.execute("INSERT INTO questions VALUES (?,?,?,?,?,?,?,?)",
+                     (f"qn_{i}", "q_v1", i, f"Old {i}?", '["a","b","c","d"]', 0, "SECRET_Q", '{"type":"lines","start":1,"end":1}'))
+        conn.executemany("INSERT INTO hints VALUES (?,?,?)", [(f"qn_{i}", l, f"SECRET_H{i}{l}") for l in (1, 2, 3)])
+    conn.execute("INSERT INTO persona_lines VALUES ('q_v1','deadpan','hi','[\"ok\"]','[\"no\"]','{\"high\":\"H\",\"mid\":\"M\",\"low\":\"L\"}')")
+    conn.execute("INSERT INTO attempts VALUES ('a_old',1,'q_v1','deadpan',?, '1.1.1.1',3,'2026-01-01T01:00:00Z',NULL)",
+                 (main.hash_token("oldtoken"),))
+    conn.execute("INSERT INTO attempts VALUES ('a_own',2,'q_v1','deadpan',?, '9.9.9.9',3,'2026-01-01T02:00:00Z',NULL)",
+                 (main.hash_token("owntoken"),))
+    conn.execute("INSERT INTO answers VALUES ('a_old','qn_1',0,1,'t')")
+    conn.execute("INSERT INTO hint_uses VALUES ('a_old','qn_2',1,'t')")
+    conn.commit()
+    conn.close()
+
+
+def test_v1_database_migrates(tmp_path, make_client):
+    path = tmp_path / "test.db"
+    doc = tmp_path / "doc.txt"
+    doc.write_text("Some plain text.\n")
+    make_v1_db(str(path), str(doc))
+    c = make_client()           # startup runs the migration
+    db.init_db(str(path))       # and it is idempotent
+    conn = db.connect(str(path))
+    rows = {r["id"]: r for r in conn.execute("SELECT * FROM attempts")}
+    assert (rows["a_old"]["attempt_number"], rows["a_old"]["quiz_version"], rows["a_old"]["is_uploader"]) == (1, 1, 0)
+    assert rows["a_own"]["is_uploader"] == 1   # derived from the stored uploader IP
+    assert conn.execute("SELECT COUNT(*) FROM attempt_questions WHERE attempt_id='a_old'").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM answers").fetchone()[0] == 1
+    assert conn.execute("SELECT edit_key_hash, version, regenerating FROM quizzes").fetchone()[:] == (None, 1, 0)
+    # old data plays: resume works with the old token, answers/hints preserved
+    t = {"X-Attempt-Token": "oldtoken"}
+    r = c.get("/api/attempts/a_old", headers=t).json()
+    assert (r["display_name"], r["quiz_version"], r["hints_remaining"]) == ("alice", 1, 2)
+    assert r["questions"][0]["answer"]["correct"] is True and r["questions"][1]["hints"][0]["text"] == "SECRET_H21"
+    # a v1 quiz has no owner: no key opens it, not even an empty or arbitrary one
+    for h in ({}, {"X-Edit-Key": ""}, {"X-Edit-Key": "None"}, {"X-Edit-Key": "0" * 64}):
+        assert c.get("/api/quizzes/q_v1/edit", headers=h).status_code == 404
+    assert c.get("/api/quizzes/q_v1").json()["version"] == 1
+    # new attempt on the old quiz is #2 for alice; uploader attempt still excluded; boards work
+    s = start(c, "q_v1", "alice", ip="5.5.5.5").json()
+    assert (s["attempt_number"], s["display_name"], len(s["questions"])) == (2, "alice (2)", 2)
+    board = c.get("/api/leaderboard").json()["entries"]
+    assert [(e["username"], e["total_correct"], e["attempts"]) for e in board] == [("alice", 1, 2)]
+    assert c.get("/api/players/owner").json()["attempts"][0]["counts_for_leaderboard"] is False
+    # the unique constraint moved from (player, quiz) to (player, quiz, number)
+    names = [r["name"] for r in conn.execute("PRAGMA index_list(attempts)")]
+    assert names and conn.execute("PRAGMA foreign_key_check").fetchall() == []

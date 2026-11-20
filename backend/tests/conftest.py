@@ -45,6 +45,12 @@ class BudgetExhausted(Exception):
     pass
 
 
+class InvalidQuestion(ValueError):
+    def __init__(self, codes):
+        super().__init__(",".join(codes))
+        self.codes = codes
+
+
 PERSONAS = [
     {"id": "archivist", "name": "The Archivist", "tagline": "t1"},
     {"id": "quizbeard", "name": "Captain Quizbeard", "tagline": "t2"},
@@ -53,7 +59,7 @@ PERSONAS = [
 N_QUESTIONS = 5
 
 
-def fake_quiz(quiz_id, path, source_type, filename=None):
+def fake_quiz(quiz_id, path, source_type, filename=None, **kw):
     qs = [Question(
         text=f"Question {i}?", options=[f"opt{i}{j}" for j in range(4)], correct_index=i % 4,
         source_quote=f"SECRET_QUOTE_{i}", source_location={"type": "lines", "start": i, "end": i + 1},
@@ -65,6 +71,29 @@ def fake_quiz(quiz_id, path, source_type, filename=None):
     return GeneratedQuiz(title="Fake Quiz", questions=qs, persona_lines=lines)
 
 
+_counter = iter(range(1000, 10**6))
+
+
+def fake_regenerate_question(quiz_id, path, source_type, avoid, filename=None, **kw):
+    i = next(_counter)
+    return Question(text=f"Regenerated {i}?", options=[f"r{i}{j}" for j in range(4)], correct_index=2,
+                    source_quote=f"SECRET_QUOTE_R{i}", source_location={"type": "lines", "start": 1, "end": 1},
+                    hints=[f"SECRET_HINT_R{i}_{lvl}" for lvl in (1, 2, 3)])
+
+
+def fake_validate_edit(path, source_type, q):
+    codes = []
+    if q["source_quote"] not in open(path, encoding="utf-8").read():
+        codes.append("quote_not_found")
+    if len(set(q["options"])) != 4:
+        codes.append("bad_options")
+    if codes:
+        raise InvalidQuestion(codes)
+    return Question(text=q["text"], options=q["options"], correct_index=q["correct_index"],
+                    source_quote=q["source_quote"], source_location={"type": "lines", "start": 1, "end": 1},
+                    hints=q["hints"])
+
+
 def make_fake_ai():
     return types.SimpleNamespace(
         init=lambda db_path: None,
@@ -73,9 +102,13 @@ def make_fake_ai():
         PERSONAS=PERSONAS,
         DEFAULT_PERSONA="deadpan",
         generate_quiz=fake_quiz,
+        regenerate_question=fake_regenerate_question,
+        validate_edit=fake_validate_edit,
+        InvalidQuestion=InvalidQuestion,
         QuizGenerationError=QuizGenerationError,
         BudgetExhausted=BudgetExhausted,
         quiz_cost=lambda qid: {"ai_mode": "stub", "make": {"total_usd": 0, "calls": 0, "by_provider": {}},
+                               "edit": {"total_usd": 0, "calls": 0, "by_provider": {}},
                                "play": {"total_usd": 0, "calls": 0, "by_provider": {}}, "total_usd": 0},
         costs_summary=lambda: {"ai_mode": "stub", "providers": [], "quizzes_made": 0, "avg_make_usd": 0},
     )
@@ -129,12 +162,20 @@ def wait_quiz(c, quiz_id, timeout=5.0):
     raise AssertionError("quiz still processing")
 
 
-def ready_quiz(c):
-    r = upload_txt(c)
+DOC = b"Some plain text.\nMore text.\n" + b"".join(b"SECRET_QUOTE_%d\n" % i for i in range(5))
+
+
+def ready_quiz(c, data=DOC):
+    r = upload_txt(c, data=data)
     assert r.status_code == 202, r.text
     q = wait_quiz(c, r.json()["id"])
     assert q["status"] == "ready", q
+    c.last_edit_key = r.json()["edit_key"]
     return q["id"]
+
+
+def owner(c):
+    return {"X-Edit-Key": c.last_edit_key}
 
 
 def start(c, quiz_id, username, ip=None, **body):

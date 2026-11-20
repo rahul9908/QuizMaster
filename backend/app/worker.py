@@ -44,36 +44,41 @@ class Generator:
         with self.lock:
             self.pending -= 1
 
-    def submit(self, quiz_id: str, path: str, source_type: str):
+    def submit(self, quiz_id: str, path: str, source_type: str, regen: bool = False):
         """Caller must hold a reservation from try_reserve()."""
-        return self.pool.submit(self._run, quiz_id, path, source_type)
+        return self.pool.submit(self._run, quiz_id, path, source_type, regen)
 
     def shutdown(self) -> None:
         self.pool.shutdown(wait=False, cancel_futures=True)
 
-    def _run(self, quiz_id: str, path: str, source_type: str) -> None:
+    def _run(self, quiz_id: str, path: str, source_type: str, regen: bool) -> None:
         try:
-            self._generate(quiz_id, path, source_type)
+            self._generate(quiz_id, path, source_type, regen)
         finally:
             self.release()
 
-    def _generate(self, quiz_id: str, path: str, source_type: str) -> None:
+    def _generate(self, quiz_id: str, path: str, source_type: str, regen: bool = False) -> None:
         conn = db.connect(self.db_path)
         try:
             try:
                 if ai is None:
                     raise RuntimeError("app.ai unavailable")
                 row = conn.execute("SELECT source_filename FROM quizzes WHERE id=?", (quiz_id,)).fetchone()
-                quiz = ai.generate_quiz(quiz_id, path, source_type, filename=row[0] if row else None)
-                _store(conn, quiz_id, quiz)
+                extra = {"phase": "edit"} if regen else {}
+                quiz = ai.generate_quiz(quiz_id, path, source_type, filename=row[0] if row else None, **extra)
+                _store(conn, quiz_id, quiz, regen)
                 return
             except Exception as e:
                 code, reason = _failure(e)
-                log.warning("quiz %s failed: %s (%s)", quiz_id, code, type(e).__name__)
-            conn.execute(
-                "UPDATE quizzes SET status='failed', failure_code=?, failure_reason=? WHERE id=?",
-                (code, reason, quiz_id),
-            )
+                log.warning("quiz %s %s failed: %s (%s)", quiz_id, "regeneration" if regen else "generation",
+                            code, type(e).__name__)
+            if regen:  # the old version stays live; just record why
+                conn.execute("UPDATE quizzes SET regenerating=0, last_regen_error=? WHERE id=?", (code, quiz_id))
+            else:
+                conn.execute(
+                    "UPDATE quizzes SET status='failed', failure_code=?, failure_reason=? WHERE id=?",
+                    (code, reason, quiz_id),
+                )
         finally:
             conn.close()
 
@@ -92,9 +97,12 @@ def _failure(e: Exception) -> tuple[str, str]:
     return "internal_error", "Something went wrong while making this quiz. Please re-upload."
 
 
-def _store(conn, quiz_id: str, quiz) -> None:
-    """Write the generated quiz and flip it to ready in one transaction."""
+def _store(conn, quiz_id: str, quiz, regen: bool = False) -> None:
+    """Write the generated quiz and flip it to ready in one transaction.
+    Regeneration supersedes the old rows in the same transaction (old attempts keep them)."""
     with db.tx(conn):
+        if regen:
+            conn.execute("UPDATE questions SET superseded=1 WHERE quiz_id=? AND superseded=0", (quiz_id,))
         for number, q in enumerate(quiz.questions, start=1):
             if len(q.options) != 4 or len(q.hints) != 3:
                 raise ValueError("malformed question from generator")
@@ -111,12 +119,13 @@ def _store(conn, quiz_id: str, quiz) -> None:
             )
         for persona_id, p in quiz.persona_lines.items():
             conn.execute(
-                "INSERT INTO persona_lines VALUES (?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO persona_lines VALUES (?,?,?,?,?,?)",
                 (quiz_id, persona_id, p.intro, json.dumps(p.correct_reactions),
                  json.dumps(p.incorrect_reactions), json.dumps(p.verdicts)),
             )
         title = (quiz.title or "").strip()[:120]
         conn.execute(
-            "UPDATE quizzes SET status='ready', title=COALESCE(NULLIF(?, ''), title) WHERE id=?",
-            (title, quiz_id),
+            "UPDATE quizzes SET status='ready', title=COALESCE(NULLIF(?, ''), title), "
+            "version=version+?, regenerating=0, last_regen_error=NULL WHERE id=?",
+            (title, int(regen), quiz_id),
         )

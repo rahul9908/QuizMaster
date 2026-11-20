@@ -3,6 +3,33 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+QUESTIONS_DDL = """CREATE TABLE {t} (
+    id              TEXT PRIMARY KEY,
+    quiz_id         TEXT NOT NULL REFERENCES quizzes(id),
+    number          INTEGER NOT NULL,
+    text            TEXT NOT NULL,
+    options         TEXT NOT NULL,          -- JSON list of 4 strings
+    correct_index   INTEGER NOT NULL CHECK (correct_index BETWEEN 0 AND 3),
+    source_quote    TEXT NOT NULL,
+    source_location TEXT NOT NULL,          -- JSON object
+    superseded      INTEGER NOT NULL DEFAULT 0 CHECK (superseded IN (0, 1))  -- rows are immutable
+)"""
+ATTEMPTS_DDL = """CREATE TABLE {t} (
+    id            TEXT PRIMARY KEY,
+    player_id     INTEGER NOT NULL REFERENCES players(id),
+    quiz_id       TEXT NOT NULL REFERENCES quizzes(id),
+    quizmaster_id TEXT NOT NULL,
+    token_hash    TEXT NOT NULL,
+    client_ip     TEXT NOT NULL,
+    hints_total   INTEGER NOT NULL,
+    started_at    TEXT NOT NULL,
+    finished_at   TEXT,
+    attempt_number INTEGER NOT NULL DEFAULT 1,
+    quiz_version  INTEGER NOT NULL DEFAULT 1,
+    is_uploader   INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (player_id, quiz_id, attempt_number)
+)"""
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS players (
     id          INTEGER PRIMARY KEY,
@@ -20,19 +47,13 @@ CREATE TABLE IF NOT EXISTS quizzes (
     failure_reason  TEXT,
     ai_mode         TEXT NOT NULL,
     created_at      TEXT NOT NULL,
-    uploader_ip     TEXT
+    uploader_ip     TEXT,
+    edit_key_hash   TEXT,                   -- NULL for v1 quizzes: no owner
+    version         INTEGER NOT NULL DEFAULT 1,
+    regenerating    INTEGER NOT NULL DEFAULT 0,
+    last_regen_error TEXT
 );
-CREATE TABLE IF NOT EXISTS questions (
-    id              TEXT PRIMARY KEY,
-    quiz_id         TEXT NOT NULL REFERENCES quizzes(id),
-    number          INTEGER NOT NULL,
-    text            TEXT NOT NULL,
-    options         TEXT NOT NULL,          -- JSON list of 4 strings
-    correct_index   INTEGER NOT NULL CHECK (correct_index BETWEEN 0 AND 3),
-    source_quote    TEXT NOT NULL,
-    source_location TEXT NOT NULL,          -- JSON object
-    UNIQUE (quiz_id, number)
-);
+{QUESTIONS_DDL}
 CREATE TABLE IF NOT EXISTS hints (
     question_id TEXT NOT NULL REFERENCES questions(id),
     level       INTEGER NOT NULL CHECK (level BETWEEN 1 AND 3),
@@ -48,19 +69,12 @@ CREATE TABLE IF NOT EXISTS persona_lines (
     verdicts            TEXT NOT NULL,      -- JSON {"high","mid","low"}
     PRIMARY KEY (quiz_id, persona_id)
 );
-CREATE TABLE IF NOT EXISTS attempts (
-    id            TEXT PRIMARY KEY,
-    player_id     INTEGER NOT NULL REFERENCES players(id),
-    quiz_id       TEXT NOT NULL REFERENCES quizzes(id),
-    quizmaster_id TEXT NOT NULL,
-    token_hash    TEXT NOT NULL,
-    client_ip     TEXT NOT NULL,
-    hints_total   INTEGER NOT NULL,
-    started_at    TEXT NOT NULL,
-    finished_at   TEXT,
-    UNIQUE (player_id, quiz_id)
+{ATTEMPTS_DDL}
+CREATE TABLE IF NOT EXISTS attempt_questions (  -- the attempt's own question snapshot
+    attempt_id  TEXT NOT NULL REFERENCES attempts(id),
+    question_id TEXT NOT NULL REFERENCES questions(id),
+    PRIMARY KEY (attempt_id, question_id)
 );
-CREATE INDEX IF NOT EXISTS attempts_quiz_ip ON attempts (quiz_id, client_ip);
 CREATE TABLE IF NOT EXISTS answers (
     attempt_id     TEXT NOT NULL REFERENCES attempts(id),
     question_id    TEXT NOT NULL REFERENCES questions(id),
@@ -85,7 +99,9 @@ WHEN (SELECT COUNT(*) FROM hint_uses WHERE attempt_id = NEW.attempt_id)
 BEGIN
     SELECT RAISE(ABORT, 'hint limit reached');
 END;
+CREATE UNIQUE INDEX IF NOT EXISTS questions_current ON questions (quiz_id, number) WHERE superseded = 0;
 """
+SCHEMA = SCHEMA.replace("{QUESTIONS_DDL}", QUESTIONS_DDL.format(t="IF NOT EXISTS questions") + ";").replace("{ATTEMPTS_DDL}", ATTEMPTS_DDL.format(t="IF NOT EXISTS attempts") + ";")
 
 
 def now() -> str:
@@ -113,17 +129,65 @@ def tx(conn: sqlite3.Connection):
     conn.execute("COMMIT")
 
 
+def _cols(conn, table: str) -> set:
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _migrate(conn) -> None:
+    """Bring a v1 database up to the current shape. No-op on fresh or current DBs."""
+    if not _cols(conn, "quizzes"):
+        return
+    conn.execute("PRAGMA foreign_keys = OFF")  # must be set outside a transaction
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("DROP TRIGGER IF EXISTS hint_cap")  # recreated by SCHEMA; blocks table renames
+        for col, ddl in (("uploader_ip", "TEXT"), ("edit_key_hash", "TEXT"),
+                         ("version", "INTEGER NOT NULL DEFAULT 1"),
+                         ("regenerating", "INTEGER NOT NULL DEFAULT 0"), ("last_regen_error", "TEXT")):
+            if col not in _cols(conn, "quizzes"):
+                conn.execute(f"ALTER TABLE quizzes ADD COLUMN {col} {ddl}")
+        # SQLite can't drop a UNIQUE constraint, so v1 tables are rebuilt (12-step procedure).
+        if _cols(conn, "questions") and "superseded" not in _cols(conn, "questions"):
+            conn.execute(QUESTIONS_DDL.format(t="questions_new"))
+            conn.execute("INSERT INTO questions_new (id, quiz_id, number, text, options, correct_index, "
+                         "source_quote, source_location) SELECT id, quiz_id, number, text, options, "
+                         "correct_index, source_quote, source_location FROM questions")
+            conn.execute("DROP TABLE questions")
+            conn.execute("ALTER TABLE questions_new RENAME TO questions")
+        if _cols(conn, "attempts") and "attempt_number" not in _cols(conn, "attempts"):
+            conn.execute(ATTEMPTS_DDL.format(t="attempts_new"))
+            conn.execute(  # existing attempts become #1; uploader flag derived from the stored IPs
+                "INSERT INTO attempts_new (id, player_id, quiz_id, quizmaster_id, token_hash, client_ip, "
+                "hints_total, started_at, finished_at, attempt_number, quiz_version, is_uploader) "
+                "SELECT a.id, a.player_id, a.quiz_id, a.quizmaster_id, a.token_hash, a.client_ip, "
+                "a.hints_total, a.started_at, a.finished_at, 1, 1, "
+                "CASE WHEN q.uploader_ip IS NOT NULL AND q.uploader_ip = a.client_ip THEN 1 ELSE 0 END "
+                "FROM attempts a JOIN quizzes q ON q.id = a.quiz_id")
+            conn.execute("DROP TABLE attempts")
+            conn.execute("ALTER TABLE attempts_new RENAME TO attempts")
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def init_db(path: str) -> None:
     conn = connect(path)
     try:
         conn.execute("PRAGMA journal_mode = WAL")
+        _migrate(conn)
         conn.executescript(SCHEMA)
-        cols = {r[1] for r in conn.execute("PRAGMA table_info(quizzes)")}
-        if "uploader_ip" not in cols:  # migrate pre-uploader_ip databases
-            conn.execute("ALTER TABLE quizzes ADD COLUMN uploader_ip TEXT")
+        conn.execute(  # v1 attempts played the then-current questions (nothing was superseded yet)
+            "INSERT INTO attempt_questions (attempt_id, question_id) SELECT a.id, q.id FROM attempts a "
+            "JOIN questions q ON q.quiz_id = a.quiz_id AND q.superseded = 0 "
+            "WHERE a.id NOT IN (SELECT attempt_id FROM attempt_questions)")
         conn.execute(
             "UPDATE quizzes SET status = 'failed', failure_code = 'interrupted', "
             "failure_reason = 'interrupted, please re-upload' WHERE status = 'processing'"
         )
+        conn.execute(  # a regeneration cut off by a restart: old version stays live
+            "UPDATE quizzes SET regenerating = 0, last_regen_error = 'interrupted' WHERE regenerating = 1")
     finally:
         conn.close()
