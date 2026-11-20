@@ -1,0 +1,167 @@
+"""OpenRouter client (httpx). Every HTTP attempt: reserve worst case -> call -> settle to the
+cost reported in the response's `usage.cost`. Retries (max 2) only on 429, 5xx, timeout."""
+import json
+import os
+import threading
+import time
+
+import httpx
+
+from . import budget
+from .models import BudgetExhausted, QuizGenerationError
+
+BASE_URL = "https://openrouter.ai/api/v1"
+DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
+# Fallback USD per 1M tokens (in, out) if /models pricing can't be fetched. Haiku 5.5 list price 2026-11.
+_FALLBACK_PRICE = ("0.10", "0.50")
+TRANSPORT: httpx.BaseTransport | None = None  # tests inject httpx.MockTransport; never real network in tests
+_price_cache: dict = {}
+_lock = threading.Lock()
+
+
+def api_key() -> str:
+    return os.environ.get("OPENROUTER_API_KEY", "").strip()
+
+
+def model() -> str:
+    return os.environ.get("OPENROUTER_MODEL", "").strip() or DEFAULT_MODEL
+
+
+def _client() -> httpx.Client:
+    t = float(os.environ.get("OPENROUTER_TIMEOUT_S", "120"))
+    return httpx.Client(base_url=BASE_URL, transport=TRANSPORT, timeout=httpx.Timeout(t, connect=10.0))
+
+
+def _auth() -> dict:
+    return {"Authorization": f"Bearer {api_key()}"}
+
+
+def pricing(fetch: bool = True) -> tuple[float, float, float]:
+    """(usd per input token, usd per output token, usd per request) for the configured model.
+    From OpenRouter /models (cached 1h), else config fallback."""
+    m = model()
+    with _lock:
+        hit = _price_cache.get(m)
+    if hit and time.time() - hit[1] < 3600:
+        return hit[0]
+    if fetch:
+        try:
+            with _client() as c:
+                r = c.get("/models", timeout=15)
+            r.raise_for_status()
+            for item in r.json().get("data", []):
+                if item.get("id") == m:
+                    p = item.get("pricing") or {}
+                    val = (float(p.get("prompt") or 0), float(p.get("completion") or 0), float(p.get("request") or 0))
+                    if val[0] > 0 or val[1] > 0:
+                        with _lock:
+                            _price_cache[m] = (val, time.time())
+                        return val
+        except Exception:
+            pass
+    pin = float(os.environ.get("OPENROUTER_PRICE_IN_PER_M", _FALLBACK_PRICE[0])) / 1e6
+    pout = float(os.environ.get("OPENROUTER_PRICE_OUT_PER_M", _FALLBACK_PRICE[1])) / 1e6
+    return (pin, pout, 0.0)
+
+
+def worst_case(prompt_chars: int, max_tokens: int, fetch: bool = True) -> float:
+    pin, pout, preq = pricing(fetch)
+    est_in = prompt_chars // 3 + 300  # conservative: real tokenizers average ~4 chars/token
+    return est_in * pin + max_tokens * pout + preq
+
+
+def refresh_key_limit() -> None:
+    """Store the key's provider-reported remaining credit (None = unlimited / unknown)."""
+    try:
+        with _client() as c:
+            r = c.get("/key", headers=_auth(), timeout=15)
+        r.raise_for_status()
+        d = r.json().get("data") or {}
+    except Exception:
+        return  # keep the previous value; local budget still applies
+    eb = d.get("effective_budget") or {}
+    rem = eb.get("remaining_usd")
+    if rem is None:
+        rem = d.get("limit_remaining")
+    budget.set_provider_remaining("openrouter", None if rem is None else float(rem))
+
+
+def maybe_refresh_key_limit() -> None:
+    if time.time() - budget.provider_fetched_at("openrouter") > float(os.environ.get("AI_KEY_REFRESH_S", "300")):
+        refresh_key_limit()
+
+
+def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int, phase: str = "make"):
+    """Returns the parsed JSON object from the model, or None if the reply wasn't valid JSON.
+    Raises BudgetExhausted or QuizGenerationError('ai_unavailable')."""
+    m = model()
+    body = {
+        "model": m,
+        "messages": messages,
+        "max_tokens": max_tokens,
+        "response_format": {"type": "json_schema", "json_schema": {"name": "quiz", "strict": True, "schema": schema}},
+        "provider": {"require_parameters": True},
+        "reasoning": {"effort": "low", "exclude": True},
+    }
+    maybe_refresh_key_limit()
+    worst = worst_case(sum(len(x["content"]) for x in messages), max_tokens)
+    backoff = float(os.environ.get("AI_RETRY_BACKOFF_S", "1.0"))
+    for attempt in range(3):
+        if attempt:
+            time.sleep(backoff * 2 ** (attempt - 1))
+        rid = budget.reserve("openrouter", quiz_id, phase, m, worst)
+        settled = False
+        try:
+            try:
+                with _client() as c:
+                    r = c.post("/chat/completions", json=body, headers=_auth())
+            except httpx.TimeoutException:
+                # Unknown whether the provider billed it: book the worst case (errs toward stopping early).
+                budget.settle(rid, tokens_in=0, tokens_out=0, cost=worst, cost_source="reserved_estimate",
+                              status="timeout")
+                settled = True
+                continue
+            except httpx.TransportError:
+                budget.settle(rid, tokens_in=0, tokens_out=0, cost=0.0, cost_source="none", status="network_error")
+                settled = True
+                raise QuizGenerationError("ai_unavailable", "The AI provider could not be reached.")
+            try:
+                data = r.json()
+            except ValueError:
+                data = {}
+            usage = (data.get("usage") if isinstance(data, dict) else None) or {}
+            cost = usage.get("cost")
+            budget.settle(rid, tokens_in=int(usage.get("prompt_tokens") or 0),
+                          tokens_out=int(usage.get("completion_tokens") or 0),
+                          cost=float(cost or 0), cost_source="provider" if cost is not None else "none",
+                          status="ok" if r.status_code == 200 else f"http_{r.status_code}")
+            settled = True
+            if r.status_code == 402:
+                budget.set_provider_remaining("openrouter", 0.0)
+                raise BudgetExhausted("openrouter", "The OpenRouter key has no credit left.")
+            if r.status_code == 429 or r.status_code >= 500:
+                continue
+            if r.status_code != 200:
+                raise QuizGenerationError("ai_unavailable", "The AI provider rejected the request.")
+            choices = data.get("choices") or []
+            if not choices:
+                continue  # 200 with an error body = upstream failure; treat like 5xx
+            return _parse_json((choices[0].get("message") or {}).get("content"))
+        finally:
+            if not settled:  # unexpected exception: release the hold, record nothing billed
+                budget.settle(rid, tokens_in=0, tokens_out=0, cost=0.0, cost_source="none", status="client_error")
+    raise QuizGenerationError("ai_unavailable", "The AI provider is not responding. Try again later.")
+
+
+def _parse_json(content):
+    if not isinstance(content, str):
+        return None
+    s = content.strip()
+    if s.startswith("```"):
+        s = s.strip("`")
+        s = s[s.find("{"):] if "{" in s else s
+    try:
+        obj = json.loads(s)
+    except ValueError:
+        return None
+    return obj if isinstance(obj, dict) else None

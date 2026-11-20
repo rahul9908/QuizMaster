@@ -1,0 +1,69 @@
+"""Code-side checks applied to every question (live and stub), plus answer-position shuffling."""
+import random
+import re
+
+from .ingest import Doc, norm
+from .models import Question
+
+
+def _key(s: str) -> str:
+    return norm(s).casefold()
+
+
+def mentions(text: str, phrase: str) -> bool:
+    """True if `phrase` appears in `text` as whole words (case/whitespace-insensitive)."""
+    p = _key(phrase)
+    return bool(p) and re.search(r"(?<!\w)" + re.escape(p) + r"(?!\w)", _key(text)) is not None
+
+
+def _s(v, lo: int, hi: int) -> str | None:
+    if not isinstance(v, str):
+        return None
+    v = norm(v)
+    return v if lo <= len(v) <= hi else None
+
+
+def check_question(raw, doc: Doc) -> tuple[Question | None, str]:
+    """Returns (Question, "") or (None, reason)."""
+    if not isinstance(raw, dict):
+        return None, "not an object"
+    text = _s(raw.get("question"), 10, 500)
+    opts = raw.get("options")
+    ci = raw.get("correct_index")
+    hints = raw.get("hints")
+    if not text:
+        return None, "bad question text"
+    if not isinstance(opts, list) or len(opts) != 4 or any(_s(o, 1, 200) is None for o in opts):
+        return None, "need exactly 4 non-empty options"
+    opts = [_s(o, 1, 200) for o in opts]
+    if len({_key(o) for o in opts}) != 4:
+        return None, "duplicate options"
+    if type(ci) is not int or not 0 <= ci <= 3:
+        return None, "correct_index must be 0-3"
+    if not isinstance(hints, list) or len(hints) != 3 or any(_s(h, 3, 300) is None for h in hints):
+        return None, "need exactly 3 hints"
+    hints = [_s(h, 3, 300) for h in hints]
+    if any(mentions(h, opts[ci]) for h in hints):
+        return None, "hint reveals the answer"
+    quote = raw.get("source_quote")
+    if not isinstance(quote, str) or not 15 <= len(norm(quote)) <= 600:
+        return None, "source_quote missing or wrong length"
+    found = doc.locate(quote)
+    if not found:
+        return None, "source_quote not found in document"
+    quote, loc = found
+    return Question(text=text, options=opts, correct_index=ci, source_quote=quote, source_location=loc,
+                    hints=hints), ""
+
+
+def place_answers(questions: list[Question], rng: random.Random) -> None:
+    """Shuffle options in place. Correct positions are a shuffled cycle 0..3, so they are
+    random but always spread (no 'always B')."""
+    targets = [i % 4 for i in range(len(questions))]
+    rng.shuffle(targets)
+    for q, t in zip(questions, targets):
+        correct = q.options[q.correct_index]
+        others = [o for i, o in enumerate(q.options) if i != q.correct_index]
+        rng.shuffle(others)
+        others.insert(t, correct)
+        q.options, q.correct_index = others, t

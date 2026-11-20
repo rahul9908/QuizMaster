@@ -28,3 +28,44 @@ Milestones for setup, decisions, and submission. Times in UTC.
 
 - User approved the v1 API contract (`docs/api.md`) and the decisions recorded in `CLAUDE.md`: attempt-token protection, one attempt per player per quiz plus 2 per IP per quiz, free hints capped at 3, player-selectable quizmaster (3 personas), stub mode without keys.
 - Committed locally on `main` (no GitHub remote yet).
+
+## 2026-11-20 05:53 UTC - backend-agent: backend core
+
+- Task: FastAPI app under `/api` per `docs/api.md`, SQLite schema, uploads + background generation, rate limits, attempt tokens, Docker. Coded against the agreed `app.ai` interface; `backend/app/ai/` untouched.
+- Decisions:
+  - Stdlib `sqlite3`, one connection per request, autocommit + explicit `BEGIN IMMEDIATE` for every read-check-write (attempt start, answer, hint, finish) so concurrent requests serialize. WAL + busy timeout.
+  - Integrity in the DB, not only code: `UNIQUE(player_id, quiz_id)` on attempts, `UNIQUE(attempt_id, question_id)` on answers, `UNIQUE(attempt_id, question_id, level)` on hint uses, and a `hint_cap` trigger that aborts any hint-use insert beyond the attempt's stored `hints_total` (so `HINTS_PER_QUIZ` stays configurable while the cap is still a DB constraint).
+  - Explicit pydantic response models everywhere a question is returned; correct index/quote/hints/reactions appear only in answer/resume responses for already-answered questions or spent hints. Unanswered-at-finish questions are never revealed.
+  - Attempt token: `secrets.token_urlsafe(32)`, stored as SHA-256, compared with `hmac.compare_digest` (also against a dummy hash when the id is unknown). Unknown id and bad token give the identical 404.
+  - Upload size: Content-Length pre-check, an ASGI wrapper that stops reading the body past the cap (covers chunked uploads), and an exact byte count while copying. Magic bytes `%PDF-` for PDF; TXT must have no NUL and decode as UTF-8 or cp1252. Stored as `<quiz_id>.<ext>`; original name only sanitized for display.
+  - Generation: `ThreadPoolExecutor(MAX_CONCURRENT_GENERATIONS)` + a reservation counter capped at concurrent + `GENERATION_QUEUE_MAX`; excess gets 429. Failure text shown to users comes only from `QuizGenerationError.reason` or a fixed message; raw exception text is never stored.
+  - Rate limits for uploads/player creation: in-memory sliding window per IP (single uvicorn process; resets on restart, noted with a `ponytail:` comment). Attempts-per-IP is DB-backed (counted in the start transaction), so it survives restarts.
+  - Client IP: `X-Forwarded-For` (last entry) trusted only when the peer matches `TRUSTED_PROXIES` (compose sets `frontend`, resolved by DNS every 30 s); otherwise ignored. Test covers spoofed XFF from an untrusted peer.
+  - If `app.ai` fails to import or `init()` raises, the app still starts: health reports `stub` / `generation_available: false`, AI-dependent endpoints return 503 `AI_UNAVAILABLE`.
+  - Contract additions (docs/api.md updated): 400 `BAD_REQUEST`, 405 `METHOD_NOT_ALLOWED`, 503 `AI_UNAVAILABLE` cases, 422 for a missing upload field, env vars `DB_PATH`/`UPLOAD_DIR`/`TRUSTED_PROXIES`, rate format, `Retry-After: 86400` on the permanent attempts limit, title becomes the generated title.
+  - Backend port published on `127.0.0.1:8000` only, as a dev convenience until the frontend proxy exists.
+- Tests: 33 pytest cases in `backend/tests/test_api.py` with a fake `app.ai` (monkeypatched), run in the container: answer and hint secrecy, hint cap with 10 concurrent requests + direct DB trigger check, replay/ALREADY_ANSWERED/ATTEMPT_EXISTS/ignored client score, attempts-per-IP, upload and player rate limits, queue full, wrong token == 404, username normalization (incl. fullwidth and Cyrillic homoglyph), leaderboard ranks/ties, interrupted recovery, upload rejections, clean failure reasons.
+- AI mistakes caught: pytest in the image first failed with `No module named 'app'` (no rootdir on path) - fixed with `pytest.ini` `pythonpath = .`. Python rewrites on Windows briefly produced CRLF files - normalized to LF to match `.gitattributes`. A dead `MAX_PDF_PAGES` setting was dropped from backend config (page cap belongs to ai-agent's ingestion).
+
+## 2026-11-20 05:53 UTC - ai-agent: AI pipeline (`backend/app/ai/`)
+
+- Task: build `app.ai` against the interface backend codes to (init, ai_mode, generation_available, PERSONAS, generate_quiz, errors, quiz_cost, costs_summary). Docs checked first (OpenRouter docs, 2026-11-20): chat completions + `response_format: json_schema` (strict) + `provider.require_parameters`, `usage.cost` is always in the response (the `usage.include` flag is deprecated), `GET /api/v1/key` (`limit_remaining`, `effective_budget.remaining_usd`), `GET /api/v1/models` pricing (USD per token, as strings).
+- Decisions:
+  - Model default `anthropic/claude-haiku-5.5` ($0.10/M in, $0.50/M out per /models today, structured outputs, 1M context). Strong instruction-following for the injection rules at about 1/3 the price of gemini-2.5-flash. `reasoning.effort=low` keeps thinking tokens (billed as output) small. Can be changed with `OPENROUTER_MODEL`.
+  - One generation call writes questions, hints and lines for all 3 personas, so play makes no AI calls. Worst case per call is about 13k input + 12k max output, about $0.0075, so a $1 budget covers more than 100 quizzes.
+  - Long docs: units (pages or lines) are grouped into ~2.5k-char blocks. If the blocks exceed `AI_MAX_DOC_CHARS` (40k), they are picked evenly from start to end. Quotes are still checked against the full extracted text.
+  - Injection: the document goes inside `<document-{random nonce}>`, so it can't forge the closing tag. The system prompt marks that data as untrusted. Code does all the real enforcement: quotes must be found in the document, locations are computed by code, options are shuffled in code (correct positions use a shuffled 0..3 cycle, so they're random but spread out), and hints/persona lines that mention the correct option as a whole word are rejected. Persona lines that fail validation fall back to the handwritten pool for that persona.
+  - Quote matching: NFKC, curly quotes and dashes mapped to plain ones, whitespace collapsed, case-sensitive. The stored `source_quote` is the document's own normalized text, not the model's copy.
+  - Retry: a second generation call only when fewer than 5 questions survive (not when some were dropped but 5 or more remain), to save cost.
+  - Budget: an atomic `BEGIN IMMEDIATE` reservation of the worst case before each HTTP attempt, settled to `usage.cost` afterwards. remaining = min(local budget - spent - reserved, key-reported remaining - spent since that report - reserved). The key limit is refreshed at startup (background thread) and before a call if older than 5 min. 402 means budget_exhausted and sets reported remaining to 0. A timeout books the worst case (we can't tell whether it was billed, so we err toward stopping early). Reservations left over from a crash are booked as `interrupted` with their worst case on the next init.
+  - Stub: cloze questions from real sentences (the longest content word is blanked; distractors are doc words of similar length). Deterministic (seeded by the document hash). Hints give letter count, first letter, and first two + last letter.
+- AI mistakes caught:
+  - The concurrent-reservation test found that float sums (0.1 x 10) refused an exactly fitting 10th call. Fixed by rounding the remaining amount to 1e-9.
+  - A 300-page smoke run found that the stub truncated its candidates to 16 before de-duplicating answer words, so repetitive docs failed with too_few_questions. Now it visits all candidates in an evenly spread order.
+- Cut: xAI speech client (not assigned; the xai budget row is reported as blocked at $0). Account-balance check (OpenRouter `/credits` needs a management key; only the key's own limit is used).
+
+## 2026-11-20 - main session: backend + AI integration fixes; deploy-agent commits
+
+- Integration fixes by main session: `TEXT_FALLBACK_ENCODING` is now one shared setting (upload check and ingestion), AI tests run in the default pytest run, new `internal_error` failure code for unexpected generation errors, `.env.example` lists all AI settings.
+- Tests: 68/68 passing in Docker.
+- Committed locally in two commits (backend core, then AI pipeline) so history shows the order of work. No GitHub remote yet.

@@ -1,0 +1,99 @@
+import threading
+
+import pytest
+
+from app import ai
+from app.ai import budget
+from .conftest import SENTENCES, FakeOpenRouter, good_question, model_reply
+
+
+def test_reserve_refuses_before_limit(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_BUDGET_USD", "0.10")
+    monkeypatch.setenv("AI_BUDGET_SAFETY_USD", "0.01")
+    r = budget.reserve("openrouter", "q", "make", "m", 0.05)
+    budget.settle(r, tokens_in=1, tokens_out=1, cost=0.03, cost_source="provider", status="ok")
+    budget.reserve("openrouter", "q", "make", "m", 0.05)  # 0.03 spent + 0.05 + 0.01 margin <= 0.10
+    with pytest.raises(ai.BudgetExhausted):
+        budget.reserve("openrouter", "q", "make", "m", 0.02)  # 0.08 committed + 0.02 + 0.01 > 0.10
+
+
+def test_concurrent_reservations_never_overshoot(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_BUDGET_USD", "1.00")
+    monkeypatch.setenv("AI_BUDGET_SAFETY_USD", "0")
+    ok, refused = [], []
+    barrier = threading.Barrier(40)
+
+    def worker():
+        barrier.wait()
+        try:
+            ok.append(budget.reserve("openrouter", "q", "make", "m", 0.1))
+        except ai.BudgetExhausted:
+            refused.append(1)
+
+    threads = [threading.Thread(target=worker) for _ in range(40)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(ok) == 10 and len(refused) == 30
+
+
+def test_provider_reported_remaining_wins_when_lower(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_BUDGET_USD", "5.00")
+    monkeypatch.setenv("AI_BUDGET_SAFETY_USD", "0.01")
+    budget.set_provider_remaining("openrouter", 0.20)  # evaluator's key already mostly spent
+    r = budget.reserve("openrouter", "q", "make", "m", 0.1)
+    budget.settle(r, tokens_in=1, tokens_out=1, cost=0.15, cost_source="provider", status="ok")
+    # spent since the report counts against it: 0.20 - 0.15 = 0.05 left
+    summary = ai.costs_summary()
+    orr = summary["providers"][0]
+    assert orr["provider"] == "openrouter" and orr["remaining_usd"] == pytest.approx(0.05)
+    assert orr["provider_reported_remaining_usd"] == 0.20 and orr["spent_usd"] == 0.15
+    with pytest.raises(ai.BudgetExhausted):
+        budget.reserve("openrouter", "q", "make", "m", 0.05)
+
+
+def test_key_limit_fetched_and_blocks_generation(write, live, monkeypatch):
+    fake = live(FakeOpenRouter([], key_remaining=0.001))
+    with pytest.raises(ai.BudgetExhausted):
+        ai.generate_quiz("B1", write("c.txt", "\n".join(SENTENCES)), "txt")
+    assert fake.chat_requests == []  # refused before calling the model
+    assert ai.generation_available() is False
+    s = ai.costs_summary()
+    assert s["providers"][0]["blocked"] is True and s["providers"][0]["provider_reported_remaining_usd"] == 0.001
+
+
+def test_local_budget_blocks_generation(write, live, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_BUDGET_USD", "0.001")
+    fake = live(FakeOpenRouter([]))
+    assert ai.generation_available() is False
+    with pytest.raises(ai.BudgetExhausted):
+        ai.generate_quiz("B2", write("c.txt", "\n".join(SENTENCES)), "txt")
+    assert fake.chat_requests == []
+
+
+def test_costs_summary_shape(write, live):
+    qs = [good_question(SENTENCES[i], f"answer{i}", i) for i in range(6)]
+    live(FakeOpenRouter([(200, model_reply(qs), 0.004)], key_remaining=4.2))
+    ai.generate_quiz("C1", write("c.txt", "\n".join(SENTENCES)), "txt")
+    s = ai.costs_summary()
+    assert s["ai_mode"] == "live" and s["quizzes_made"] == 1 and s["avg_make_usd"] == 0.004
+    orr, xai = s["providers"]
+    assert orr == {"provider": "openrouter", "spent_usd": 0.004, "budget_usd": 1.0,
+                   "provider_reported_remaining_usd": 4.2, "remaining_usd": 0.996, "blocked": False}
+    assert xai == {"provider": "xai", "spent_usd": 0, "budget_usd": 0.0, "provider_reported_remaining_usd": None,
+                   "remaining_usd": 0, "blocked": True}
+    assert ai.generation_available() is True
+
+
+def test_init_is_idempotent_and_books_stale_reservations(tmp_path):
+    db = str(tmp_path / "test.db")
+    budget.reserve("openrouter", "Q", "make", "m", 0.07)  # process "crashes" mid-call
+    ai.init(db)
+    ai.init(db)
+    assert ai.quiz_cost("Q")["make"]["total_usd"] == 0.07
+
+
+def test_stub_mode_health():
+    assert ai.ai_mode() == "stub" and ai.generation_available() is True
+    assert ai.PERSONAS[2]["id"] == ai.DEFAULT_PERSONA == "deadpan"

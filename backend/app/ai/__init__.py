@@ -1,0 +1,31 @@
+"""Public interface of the AI pipeline (backend codes against this only)."""
+import threading
+
+from . import budget, llm
+from .generate import ai_mode, generate_quiz, quiz_worst_case
+from .models import BudgetExhausted, GeneratedQuiz, PersonaLines, Question, QuizGenerationError
+from .persona import DEFAULT_PERSONA, PERSONAS
+
+__all__ = ["init", "ai_mode", "generation_available", "PERSONAS", "DEFAULT_PERSONA", "generate_quiz",
+           "QuizGenerationError", "BudgetExhausted", "quiz_cost", "costs_summary",
+           "GeneratedQuiz", "Question", "PersonaLines"]
+
+
+def init(db_path: str) -> None:
+    """Create ledger/budget tables (idempotent, WAL). In live mode, fetch key limit in the background."""
+    budget.init(db_path)
+    if ai_mode() == "live":
+        threading.Thread(target=llm.refresh_key_limit, daemon=True).start()
+
+
+def generation_available() -> bool:
+    """False when the budget guard would refuse a new quiz. Never blocks on the network."""
+    return ai_mode() == "stub" or budget.can_afford("openrouter", quiz_worst_case(fetch=False))
+
+
+def quiz_cost(quiz_id: str) -> dict:
+    return budget.quiz_cost(quiz_id, ai_mode())
+
+
+def costs_summary() -> dict:
+    return budget.costs_summary(ai_mode(), {"openrouter": quiz_worst_case(fetch=False), "xai": 0.0})
