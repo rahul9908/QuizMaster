@@ -31,7 +31,8 @@ Not configured yet; the user adds them to `.env` later. Everything must work in 
 
 ## Decisions (user-approved)
 - Hints are free (no penalty), max 3 per player per quiz. Leaderboard = total correct answers.
-- Only the first attempt per player per quiz counts; max 2 attempts per IP per quiz.
+- Only the first attempt per player per quiz counts; max 2 attempts per IP per quiz (kept at 2 after the security review; the throwaway-name risk is a documented limitation).
+- A quiz never counts toward the leaderboard for players whose attempt came from the IP that uploaded it (`uploader_ip` stored on the quiz).
 - Source location is shown before answering; the full quote is shown after.
 - Voice (xAI) later, not now.
 - The player picks the quizmaster when starting an attempt: The Archivist, Captain Quizbeard, or Professor Deadpan (default). The persona changes the intro, reactions and verdict only. Questions, options and hints are the same for everyone.

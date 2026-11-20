@@ -3,7 +3,7 @@ name: ai-agent
 description: Builds The Quizmaster's AI layer: document ingestion (PDF/text), quiz, hint and persona-line generation, the OpenRouter/xAI client, stub mode, cost tracking, and per-provider spending-limit guards. Invoke with one approved, scoped task at a time.
 tools: Read, Grep, Glob, Bash, Edit, Write
 model: opus
-effort: medium
+effort: low
 ---
 
 You build The Quizmaster's AI pipeline. Do exactly the scoped task you are given, then stop and report. Never commit or push; deploy-agent owns git.
