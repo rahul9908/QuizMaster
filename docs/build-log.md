@@ -155,3 +155,18 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Cut: no cross-browser recovery of the edit key (spec says unrecoverable); no cancel for a running regeneration (no endpoint).
 - AI mistakes caught: first EditForm routed errors through a parent helper that swallowed `details.issues`, so field errors could never show; noticed before building and moved the PATCH call into the form. Leaderboard row key `display_name` could collide for several "owner" rows; switched to index.
 - Verification: `npm run build` ok; docker compose up --build; curl through :8080: upload returns edit_key, edit/stats/regenerate work with the key, wrong key gives 404 QUIZ_NOT_FOUND, two attempts give "replayer" and "replayer (2)". Playwright-core + Edge pass: upload, edit screen, bad quote shows field error, regenerate all, play, finish, per-quiz board shows owner row "not ranked".
+
+## 2026-11-20T10:00Z - backend-agent: approved review fixes (S1-S3, Q2-Q4)
+- S1: `REGENERATIONS_PER_IP` (default 10/hour) hit in both regenerate handlers next to the per-quiz hit; 429 `details.limit: "regenerations_ip"`.
+- S2: uploader = valid `X-Edit-Key` only; the IP clause is gone (column `uploader_ip` kept, unused; the v1 migration still reads it for old attempts). Tests that relied on IP now pass the key (`start(..., key=)`).
+- S3: api.md says hints are 3 per attempt.
+- Q2: `QuizGenerationError.failure_code == "no_unused_content"` on single-question regenerate -> 409 `NO_UNUSED_CONTENT`.
+- Q3: `validate_edit(..., others=[{text, source_quote}])` for the other current questions; `duplicate_question` added to the issues list.
+- Q4: schema `string_too_long` on PATCH text/source_quote -> 422 `INVALID_QUESTION` `["too_long"]` (was generic VALIDATION_ERROR).
+- AI mistake caught: forgetting that three existing leaderboard tests depended on the IP rule; pytest failures showed it. Also the first per-IP test used `owner()` (last quiz's key) against the first quiz, giving 404.
+- Verification: `pytest tests` in Docker: 69 passed. Full-suite run also showed 7 failures in app/ai/tests/test_edit.py (ai-agent's concurrent work, not touched).
+
+## 2026-11-20T10:00Z - ai-agent: adversarial fixes Q1/Q2/Q3/Q5/Q6
+- Q1: one `INJECT` regex in validate.py (broadened; `option [A-D]\b` is case-sensitive so "option a" prose passes). Used by stub sentence filter, `check_question` (text, options, quote: covers live, regenerate), and `_title_ok`. Q2: stub `one_unused` raises `no_unused_content`. Q3: `validate_edit(..., others=None)` adds `duplicate_question` (matches text or quote, normalized). Q5: `_no_spoilers` now also falls back to the filename when `_title_ok` fails, so stub and live share one title filter. Q6: stub shuffles per question, RNG seeded from doc hash + question text (deterministic, varied).
+- AI mistake caught: a heredoc turned `\b` in the regex into a backspace char; caught by the new `option B` test failing.
+- Verification: 146 passed in Docker.
