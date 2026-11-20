@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, getEditKey, locationText, regenErrorText } from './api.js';
 import { Err } from './App.jsx';
+import { Btn, Owner, Skel, Tip } from './ui.jsx';
 import { CopyLink } from './Library.jsx';
 
 const ISSUES = {
@@ -74,7 +75,7 @@ export default function Edit({ quizId, onBack }) {
   const post = (path) => api(`/quizzes/${quizId}${path}`, { method: 'POST', editKey: key });
 
   function regenAll() {
-    if (!window.confirm('Regenerate the whole quiz? New questions replace the current ones for new attempts. Existing scores are kept. This uses AI budget.')) return;
+    if (!window.confirm('Regenerate the whole quiz? New attempts get new questions; scores are kept. Uses AI budget.')) return;
     run('all', () => post('/regenerate'), 'Regeneration started. The current version stays playable until it finishes.');
   }
 
@@ -82,7 +83,7 @@ export default function Edit({ quizId, onBack }) {
     return (
       <section className="card">
         <p className="error">This browser does not hold the edit key for this quiz, so it cannot edit it.</p>
-        <button type="button" onClick={onBack}>Back to library</button>
+        <Btn icon="back" onClick={onBack}>Library</Btn>
       </section>
     );
 
@@ -91,22 +92,22 @@ export default function Edit({ quizId, onBack }) {
 
   return (
     <section>
-      <p><button type="button" onClick={onBack}>Back to library</button></p>
-      <h2>Edit quiz{q ? `: ${q.title}` : ''}</h2>
+      <p><Btn variant="ghost" icon="back" onClick={onBack}>Library</Btn></p>
+      <div className="headrow"><h2>Edit{q ? `: ${q.title}` : ''}</h2><Owner /></div>
       <Err error={err} />
-      {!data && !err && <p>Loading...</p>}
+      {!data && !err && <Skel rows={4} />}
       {notice && <p className="ok" aria-live="polite">{notice}</p>}
       {q && (
         <>
-          <p className="meta">Version {q.version}. Edits never change existing scores; players mid-quiz keep their original questions.</p>
-          {regenerating && <p className="notice" aria-live="polite">Regenerating the whole quiz... editing is paused until it finishes.</p>}
+          <p className="meta">Version {q.version} <Tip text="Edits never change existing scores; players mid-quiz keep their original questions." /></p>
+          {regenerating && <p className="notice" aria-live="polite">Regenerating. Editing is paused.</p>}
           {q.last_regen_error && !regenerating && (
-            <p className="error">Last regeneration failed: {regenErrorText(q.last_regen_error)}. The previous version is still live.</p>
+            <p className="error">Regeneration failed: {regenErrorText(q.last_regen_error)}. Previous version is live.</p>
           )}
-          <p>Share: <CopyLink id={quizId} /></p>
+          <p><CopyLink id={quizId} /></p>
           <HintSetting quiz={q} quizId={quizId} editKey={key} onSaved={load} />
           <p>
-            <button type="button" onClick={regenAll} disabled={locked}>{busy === 'all' ? 'Starting...' : 'Regenerate all'}</button>
+            <Btn icon="sparkles" onClick={regenAll} disabled={locked} title={locked ? 'Busy' : 'Replace all questions (uses AI budget)'}>{busy === 'all' ? 'Starting...' : 'Regenerate all'}</Btn>
           </p>
           <Stats stats={stats} />
           <h3>Questions</h3>
@@ -139,10 +140,10 @@ export default function Edit({ quizId, onBack }) {
                     {x.hints.map((h) => <li key={h.level}>{h.text}</li>)}
                   </ol>
                   <p>
-                    <button type="button" disabled={locked} onClick={() => run(x.id, () => post(`/questions/${x.id}/regenerate`), 'Question regenerated.')}>
+                    <Btn icon="sparkles" disabled={locked} title={locked ? 'Busy' : undefined} onClick={() => run(x.id, () => post(`/questions/${x.id}/regenerate`), 'Question regenerated.')}>
                       {busy === x.id ? 'Working...' : 'Regenerate'}
-                    </button>{' '}
-                    <button type="button" disabled={locked} onClick={() => { setErr(null); setNotice(null); setEditing(x.id); }}>Edit</button>
+                    </Btn>{' '}
+                    <Btn icon="edit" disabled={locked} title={locked ? 'Busy' : undefined} onClick={() => { setErr(null); setNotice(null); setEditing(x.id); }}>Edit</Btn>
                   </p>
                 </li>
               ),
@@ -223,8 +224,8 @@ function EditForm({ q, quizId, editKey, onSaved, onStale, onCancel }) {
       <textarea id="eq-quote" rows={3} value={quote} onChange={(e) => setQuote(e.target.value)} />
       <FieldErr msg={f.quote} />
       <p>
-        <button type="submit" disabled={busy}>{busy ? 'Saving...' : 'Save'}</button>{' '}
-        <button type="button" onClick={onCancel} disabled={busy}>Cancel</button>
+        <Btn type="submit" variant="primary" icon="check" disabled={busy}>{busy ? 'Saving...' : 'Save'}</Btn>{' '}
+        <Btn variant="ghost" onClick={onCancel} disabled={busy}>Cancel</Btn>
       </p>
       <Err error={err} />
     </form>
@@ -255,8 +256,8 @@ function HintSetting({ quiz, quizId, editKey, onSaved }) {
     <form onSubmit={save} className="card">
       <label htmlFor="hpa">Hints per attempt (0-5)</label>
       <input id="hpa" type="number" min="0" max="5" step="1" value={val} onChange={(e) => setVal(e.target.value)} required />{' '}
-      <button type="submit" disabled={busy}>{busy ? 'Saving...' : 'Save'}</button>
-      <p className="meta">Applies to new attempts only; attempts already started keep their hints.</p>
+      <Btn type="submit" icon="check" disabled={busy}>{busy ? 'Saving...' : 'Save'}</Btn>
+      <p className="meta">New attempts only.</p>
       {ok && <p className="ok" aria-live="polite">{ok}</p>}
       <Err error={err} />
     </form>

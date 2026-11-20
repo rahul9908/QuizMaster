@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, errorText, getEditKey, ownedQuizKeys } from './api.js';
 import { CopyLink } from './Library.jsx';
 import Ico from './icons.jsx';
+import { Btn } from './ui.jsx';
 
 const SEEN_KEY = 'qm_notif_seen';
 const seenId = () => Number(localStorage.getItem(SEEN_KEY)) || 0;
@@ -86,7 +87,7 @@ export default function Bell({ viewKey, onEdit, onBoard }) {
       {open && (
         <div className="panel" role="region" aria-label="Notifications">
           {err && <p className="error" role="alert">{errorText(err)}</p>}
-          {items.length === 0 && !err && <p>No notifications yet. They appear when someone plays or asks you to retry a quiz you uploaded.</p>}
+          {items.length === 0 && !err && <p className="meta">Nothing yet.</p>}
           <ul>
             {items.map((n) => {
               const r = retry[n.quiz_id];
@@ -97,14 +98,14 @@ export default function Bell({ viewKey, onEdit, onBoard }) {
                   <small>{new Date(n.created_at).toLocaleString()}</small>
                   <p>
                     {canRetry && r !== 'done' && (
-                      <button type="button" onClick={() => doRetry(n.quiz_id)} disabled={r === 'busy'}>{r === 'busy' ? 'Retrying...' : 'Retry'}</button>
+                      <Btn icon="retry" onClick={() => doRetry(n.quiz_id)} disabled={r === 'busy'}>{r === 'busy' ? 'Retrying...' : 'Retry'}</Btn>
                     )}
                     {canRetry && r === 'done' && <span role="status">Processing: retry started.</span>}
                     {canRetry && r && r !== 'busy' && r !== 'done' && <span className="error" role="alert">{errorText(r)}</span>}
                     {n.type === 'quiz_ready' && (
                       <>
                         <CopyShare id={n.quiz_id} />{' '}
-                        <button type="button" onClick={() => { setOpen(false); onEdit(n.quiz_id); }}>Edit quiz</button>
+                        <Btn icon="edit" onClick={() => { setOpen(false); onEdit(n.quiz_id); }}>Edit</Btn>
                       </>
                     )}
                     {n.type === 'attempt_finished' && (
@@ -122,4 +123,4 @@ export default function Bell({ viewKey, onEdit, onBoard }) {
   );
 }
 
-const CopyShare = ({ id }) => <CopyLink id={id} label="Copy share link" />;
+const CopyShare = ({ id }) => <CopyLink id={id} label="Share" />;

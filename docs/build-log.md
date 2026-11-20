@@ -238,3 +238,16 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Decisions: single solid-fallback via @supports for backdrop-filter; nested cards not blurred (perf); system font stack only; "Playing as" name hidden on mobile tab bar to fit.
 - Verified with playwright-core + Edge: library, quiz, leaderboard, edit at 1280/375, light/dark: no console errors, no horizontal scroll. Play/results not screenshotted (would create attempts).
 - AI mistake caught: first pass left a speech-bubble tail at opacity 0 (dead CSS) and a pill radius on multi-line failed chips; both fixed after screenshots. Edit number input was unstyled in dark mode; fixed.
+
+## 2026-11-20T12:00Z - frontend-agent: showroom retheme
+- Task: CSS-only retheme (flat white, hairline borders, #3E6AE1 accent, 4px/8px radii, uppercase letter-spaced labels, 2px blue active-nav bar, dark palette). Only src/styles.css changed; no markup/logic edits, no new deps, system fonts only.
+- Decisions: dark-mode link/focus colour uses a lighter blue (#8AA7F2) because #3E6AE1 on #171A20 is about 3.5:1 (fails AA for text); the blue stays for fills. #8E8E8E (3.3:1 on white) is not used for text; secondary text uses #5C5E62. Gradient and backdrop-filter removed.
+- Verified: npm run build, docker compose up --build frontend; Edge + playwright-core viewport screenshots (library, quiz, leaderboard) at 1280 light/dark and 375 light: no console errors, no horizontal scroll. Created no data.
+- AI mistakes: none found.
+
+## 2026-11-20T13:00Z - frontend-agent: UI/UX pass
+- Task: less copy (long text moved to "?" tooltips with aria-describedby), consistent inline-SVG icons (24px grid, 1.75 stroke) on actions, spacing/type/control-height scales, 44px touch targets on mobile, drag-and-drop upload with client-side type/size/empty checks, toasts, play shortcuts (1-4, Enter, H), skeleton loaders, remembered quizmaster (localStorage qm_last_quizmaster), card overflow menu, Owner badge (card, quiz page, edit header), no dark mode (color-scheme: light, dark block removed). Removed cost from cards and footer (kept in owner's Stats), removed "Playing as"; the user control now shows the username with aria-label "Signed in as X - switch user".
+- Files: src/styles.css, icons.jsx, new ui.jsx (Toast, Skel, Btn, Tip, Menu, Owner), App.jsx, Library.jsx, Play.jsx, Edit.jsx, Bell.jsx. No API, logic or dependency changes.
+- Decisions: kept window.confirm for Regenerate all and for finishing with unanswered questions (irreversible; native dialog is keyboard-accessible). Copy-link clipboard failure now shows the URL in a toast instead of a text field. Upload has no byte-level progress (fetch cannot report it): busy state, then a toast and scroll/highlight of the new card.
+- Verified: build, docker rebuild, Edge screenshots (library, quiz, leaderboard) 1280 and 375 light: no console errors, no horizontal scroll. Play screen, shortcuts and drag-drop not exercised (would create data / need real file drop).
+- AI mistakes caught: mobile tab labels wrapped mid-word ("Leaderboar/d"), found in the screenshot, fixed with 11px/no letter-spacing; screenshot script waited on the old "Edit quiz" button that now lives in the menu.

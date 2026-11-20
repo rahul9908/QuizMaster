@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, findAttempt, getEditKey, regenErrorText, saveAttempt, saveEditKey } from './api.js';
 import { Err, NotFound } from './App.jsx';
+import Ico from './icons.jsx';
+import { Btn, Menu, Owner, Skel, Tip, toast } from './ui.jsx';
 
 export default function Library({ user, health, onPlay, onEdit, onBoard }) {
   const [quizzes, setQuizzes] = useState(null);
   const [err, setErr] = useState(null);
   const [starting, setStarting] = useState(null); // quiz id whose start panel is open
+  const [fresh, setFresh] = useState(null); // just-uploaded quiz id: scrolled to and highlighted
 
   async function load() {
     try {
@@ -29,44 +32,56 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
     return () => clearInterval(t);
   }, [anyProcessing]);
 
+  useEffect(() => {
+    if (!fresh) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.getElementById('quiz-' + fresh)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+    const t = setTimeout(() => setFresh(null), 3500);
+    return () => clearTimeout(t);
+  }, [fresh]);
+
   return (
     <>
+      <Upload onUploaded={async (id) => { await load(); setFresh(id); }} health={health} />
       <HowItWorks />
-      <Upload onUploaded={load} health={health} />
       <section>
         <h2>Library</h2>
         <Err error={err} />
-        {!quizzes && !err && <p>Loading...</p>}
-        {quizzes && quizzes.length === 0 && <p>No quizzes yet. Upload a PDF or TXT file above to make the first one.</p>}
+        {!quizzes && !err && <Skel rows={3} label="Loading quizzes" />}
+        {quizzes && quizzes.length === 0 && <p className="meta">No quizzes yet. Upload a file to start.</p>}
         <ul className="quizzes">
           {quizzes?.map((q) => (
-            <li key={q.id} className="card">
+            <li key={q.id} id={'quiz-' + q.id} className={'card' + (fresh === q.id ? ' fresh' : '')}>
+              {getEditKey(q.id) && <Owner className="corner" />}
               <h3>{q.title}</h3>
               <p className="meta">
-                {q.source_filename} ({q.source_type.toUpperCase()}) - {new Date(q.created_at).toLocaleString()}
+                {q.source_filename} - {new Date(q.created_at).toLocaleDateString()}
               </p>
-              {q.status === 'processing' && <p className="status" aria-live="polite">Processing: the quizmaster is writing questions...</p>}
+              {q.status === 'processing' && <p className="status" aria-live="polite" title="The quizmaster is writing questions">Processing</p>}
               {q.status === 'failed' && <Failed quiz={q} user={user} onRetried={load} />}
               {q.status === 'ready' && (
                 <>
-                  <p className="status ready">
-                    Ready: {q.question_count} questions{q.ai_mode === 'stub' && ' (demo mode)'}
-                    {q.version > 1 && ` (version ${q.version})`}
+                  <p className="status ready">Ready</p>
+                  <p className="meta">
+                    {q.question_count} questions{q.ai_mode === 'stub' && ' - demo'}{q.version > 1 && ` - v${q.version}`}
                   </p>
-                  {q.regenerating && <p className="notice" aria-live="polite">Regenerating... the current version stays playable.</p>}
+                  {q.regenerating && <p className="notice" aria-live="polite">Regenerating. Current version stays playable.</p>}
                   {q.last_regen_error && (
-                    <p className="error">Last regeneration failed: {regenErrorText(q.last_regen_error)}. The previous version is still live.</p>
+                    <p className="error">Regeneration failed: {regenErrorText(q.last_regen_error)}. Previous version is live.</p>
                   )}
-                  <Cost id={q.id} />
                   {starting === q.id ? (
                     <Start quiz={q} user={user} onPlay={onPlay} onCancel={() => setStarting(null)} />
                   ) : (
-                    <p>
-                      <PlayButton quiz={q} user={user} onPlay={onPlay} onStart={() => setStarting(q.id)} />{' '}
-                      <button type="button" onClick={() => onBoard(q.id)}>Leaderboard</button>
-                      {' '}<CopyLink id={q.id} />
-                      {getEditKey(q.id) && <>{' '}<button type="button" onClick={() => onEdit(q.id)}>Edit quiz</button></>}
-                    </p>
+                    <div className="actions">
+                      <PlayButton quiz={q} user={user} onPlay={onPlay} onStart={() => setStarting(q.id)} />
+                      {getEditKey(q.id) && (
+                        <button type="button" onClick={() => onEdit(q.id)} title="Edit questions, hints and settings"><Ico n="edit" />Edit</button>
+                      )}
+                      <Menu>
+                        <button type="button" onClick={() => onBoard(q.id)}><Ico n="board" />Leaderboard</button>
+                        <CopyLink id={q.id} />
+                      </Menu>
+                    </div>
                   )}
                 </>
               )}
@@ -82,13 +97,13 @@ const HOW_KEY = 'qm_howto_closed';
 function HowItWorks() {
   const [open, setOpen] = useState(() => !localStorage.getItem(HOW_KEY));
   return (
-    <details className="card" open={open}
+    <details className="card how" open={open}
       onToggle={(e) => { setOpen(e.target.open); if (e.target.open) localStorage.removeItem(HOW_KEY); else localStorage.setItem(HOW_KEY, '1'); }}>
       <summary>How it works</summary>
       <ol>
         <li>Upload a PDF or TXT file.</li>
-        <li>The AI quizmaster writes 5-10 questions from it.</li>
-        <li>Play, use up to 3 hints, and climb the leaderboard.</li>
+        <li>AI writes 5-10 questions.</li>
+        <li>Play, use up to 3 hints, climb the board.</li>
       </ol>
     </details>
   );
@@ -141,17 +156,18 @@ function Failed({ quiz, user, onRetried }) {
   }
   return (
     <>
-      <p className="status failed">Failed: {(quiz.failure_reason || quiz.failure_code || 'unknown reason').replace(/\.+$/, '')}. This quiz cannot be played.</p>
+      <p className="status failed" title="This quiz cannot be played">Failed</p>
+      <p className="error">{(quiz.failure_reason || quiz.failure_code || 'unknown reason').replace(/\.+$/, '')}.</p>
       {!owner && !(quiz.retryable && user) && <p className="meta">Only the uploader can retry.</p>}
       {!owner && quiz.retryable && user && !asked && (
-        <p><button type="button" onClick={ask} disabled={busy}>{busy ? 'Sending...' : 'Ask the owner to retry'}</button></p>
+        <p><Btn icon="retry" onClick={ask} disabled={busy}>{busy ? 'Sending...' : 'Ask owner to retry'}</Btn></p>
       )}
-      {asked && !ready && <p className="meta" role="status">{asked === 'sent' ? 'Request sent' : 'Already requested'}. This updates when the owner retries.</p>}
-      {ready && <p><button type="button" onClick={onRetried}>Ready — play now</button></p>}
+      {asked && !ready && <p className="meta" role="status">{asked === 'sent' ? 'Request sent' : 'Already requested'}. Updates when the owner retries.</p>}
+      {ready && <p><Btn variant="primary" icon="play" onClick={onRetried}>Ready - play</Btn></p>}
       {owner && quiz.retryable && (
-        <p><button type="button" onClick={retry} disabled={busy}>{busy ? 'Retrying...' : 'Retry'}</button></p>
+        <p><Btn variant="primary" icon="retry" onClick={retry} disabled={busy}>{busy ? 'Retrying...' : 'Retry'}</Btn></p>
       )}
-      {owner && !quiz.retryable && <p className="meta">This cannot be fixed by retrying. Upload a different file.</p>}
+      {owner && !quiz.retryable && <p className="meta">Retrying won't help. Upload a different file.</p>}
       <Err error={err} />
     </>
   );
@@ -161,33 +177,49 @@ function PlayButton({ quiz, user, onPlay, onStart }) {
   const local = findAttempt(user, quiz.id);
   return (
     <>
-      {local && <><button type="button" onClick={() => onPlay(local)}>Resume attempt</button>{' '}</>}
-      <button type="button" onClick={onStart}>{local ? 'Start new attempt' : 'Take quiz'}</button>
+      {local && <Btn variant="primary" icon="play" onClick={() => onPlay(local)}>Resume</Btn>}
+      <Btn variant={local ? undefined : 'primary'} icon={local ? 'retry' : 'play'} onClick={onStart} title={local ? 'Start a new attempt' : undefined}>{local ? 'New' : 'Play'}</Btn>
     </>
   );
 }
 
+const MAX_BYTES = 10 * 1024 * 1024;
+const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
 function Upload({ onUploaded, health }) {
   const input = useRef(null);
+  const [file, setFile] = useState(null);
+  const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
-  const [msg, setMsg] = useState(null);
+  const [bad, setBad] = useState(null); // client-side validation message
+
+  // Browser-side check only saves a round trip; the server still validates.
+  function choose(f) {
+    setErr(null);
+    setBad(null);
+    setFile(null);
+    if (!f) return;
+    if (!/\.(pdf|txt)$/i.test(f.name)) return setBad('Only PDF or TXT files.');
+    if (f.size > MAX_BYTES) return setBad(`${size(f.size)} is over the 10 MB limit.`);
+    if (f.size === 0) return setBad('That file is empty.');
+    setFile(f);
+  }
 
   async function submit(e) {
     e.preventDefault();
-    const file = input.current.files[0];
     if (!file) return;
     const form = new FormData();
     form.append('file', file);
     setBusy(true);
     setErr(null);
-    setMsg(null);
     try {
       const r = await api('/quizzes', { method: 'POST', form });
       saveEditKey(r.id, r.edit_key);
-      setMsg(`Uploaded ${file.name}. Processing has started; it will appear as ready below. This browser is the quiz owner; clearing browser data loses edit access.`);
+      toast(`Uploaded ${file.name}. Processing...`);
+      setFile(null);
       input.current.value = '';
-      onUploaded();
+      onUploaded(r.id);
     } catch (e2) {
       setErr(e2);
     } finally {
@@ -196,55 +228,39 @@ function Upload({ onUploaded, health }) {
   }
 
   return (
-    <form onSubmit={submit} className="card">
-      <h2>Make a quiz</h2>
+    <form onSubmit={submit} className="card upload">
+      <h2>Upload <Tip text="PDF or TXT, up to 10 MB. This browser becomes the quiz owner; clearing browser data loses edit access." /></h2>
       {health && !health.generation_available && (
-        <p className="error">New quizzes can't be generated right now (AI unavailable or budget reached).</p>
+        <p className="error">Can't generate quizzes now (AI unavailable or budget reached).</p>
       )}
-      <label htmlFor="file">PDF or TXT file (max 10 MB)</label>
-      <input id="file" type="file" ref={input} accept=".pdf,.txt,application/pdf,text/plain" required />
-      <button type="submit" disabled={busy}>{busy ? 'Uploading...' : 'Upload'}</button>
-      <div aria-live="polite">{msg && <p className="ok">{msg}</p>}</div>
+      <label className={'drop' + (drag ? ' over' : '')}
+        onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e) => { e.preventDefault(); setDrag(false); choose(e.dataTransfer.files[0]); }}>
+        <Ico n={file ? 'file' : 'upload'} size={24} />
+        <span>{file ? <><strong>{file.name}</strong> <small>{size(file.size)}</small></> : 'Drop a PDF or TXT file, or click to browse'}</span>
+        <input id="file" type="file" ref={input} aria-label="PDF or TXT file" accept=".pdf,.txt,application/pdf,text/plain" onChange={(e) => choose(e.target.files[0])} />
+      </label>
+      {bad && <p className="error" role="alert">{bad}</p>}
+      <p>
+        <Btn type="submit" variant="primary" icon="upload" disabled={busy || !file} title={!file ? 'Choose a file first' : undefined}>{busy ? 'Uploading...' : 'Upload'}</Btn>
+      </p>
       <Err error={err} />
     </form>
   );
 }
 
-function Cost({ id }) {
-  const [cost, setCost] = useState(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    api(`/quizzes/${id}/cost`).then(setCost, () => setFailed(true));
-  }, [id]);
-  if (failed) return <p className="meta">Cost unavailable.</p>;
-  if (!cost) return null;
-  return (
-    <p className="meta">
-      Cost: ${cost.make.total_usd.toFixed(4)} to make ({cost.make.calls} AI calls), ${cost.play.total_usd.toFixed(4)} to play
-    </p>
-  );
-}
-
-export function CopyLink({ id, label = 'Copy link' }) {
+export function CopyLink({ id, label = 'Share' }) {
   const url = `${window.location.origin}/quiz/${id}`;
-  const [state, setState] = useState(null); // 'copied' | 'manual'
   async function copy() {
     try {
       await navigator.clipboard.writeText(url);
-      setState('copied');
+      toast('Link copied');
     } catch {
-      setState('manual'); // no clipboard permission or insecure origin: show a selectable field
+      toast(`Copy this link: ${url}`, 12000); // no clipboard permission or insecure origin
     }
   }
-  return (
-    <>
-      <button type="button" onClick={copy}>{label}</button>
-      {state === 'copied' && <small role="status"> Link copied.</small>}
-      {state === 'manual' && (
-        <input readOnly value={url} aria-label="Quiz link" size={Math.min(url.length, 50)} autoFocus onFocus={(e) => e.target.select()} />
-      )}
-    </>
-  );
+  return <Btn icon="link" onClick={copy} title="Copy link to this quiz">{label}</Btn>;
 }
 
 // Share-link landing page: /quiz/<id>.
@@ -271,29 +287,32 @@ export function QuizPage({ quizId, user, onPlay, onLibrary }) {
   }, [quizId, reload]);
 
   if (err && (err.status === 404 || err.code === 'QUIZ_NOT_FOUND'))
-    return <NotFound title="This quiz doesn't exist" onLibrary={onLibrary} />;
+    return <NotFound title="Quiz not found" onLibrary={onLibrary} />;
   return (
     <section className="card">
       <Err error={err} />
-      {!quiz && !err && <p>Loading...</p>}
+      {!quiz && !err && <Skel rows={3} label="Loading quiz" />}
       {quiz && (
         <>
-          <h2>{quiz.title}</h2>
+          <div className="headrow"><h2>{quiz.title}</h2>{getEditKey(quiz.id) && <Owner />}</div>
           <p className="meta">
-            {quiz.status === 'ready' && <>{quiz.question_count} questions. </>}
-            {quiz.hints_per_attempt != null && <>Hints per attempt: {quiz.hints_per_attempt}.</>}
+            {quiz.status === 'ready' && <>{quiz.question_count} questions</>}
+            {quiz.hints_per_attempt != null && <> - {quiz.hints_per_attempt} hints</>}
           </p>
-          {quiz.status === 'processing' && <p className="status" aria-live="polite">Processing: the quizmaster is still writing questions. This page updates by itself.</p>}
+          {quiz.status === 'processing' && <p className="status" aria-live="polite" title="This page updates by itself">Processing</p>}
           {quiz.status === 'failed' && <Failed quiz={quiz} user={user} onRetried={() => setReload((n) => n + 1)} />}
           {quiz.status === 'ready' && <Start quiz={quiz} user={user} onPlay={onPlay} />}
-          <p><CopyLink id={quiz.id} /></p>
         </>
       )}
-      <p><button type="button" onClick={onLibrary}>Back to library</button></p>
+      <p className="actions">
+        <Btn variant="ghost" icon="back" onClick={onLibrary}>Library</Btn>
+        {quiz && <CopyLink id={quiz.id} />}
+      </p>
     </section>
   );
 }
 
+const QM_KEY = 'qm_last_quizmaster';
 function Start({ quiz, user, onPlay, onCancel }) {
   const [qms, setQms] = useState(null);
   const [choice, setChoice] = useState(null);
@@ -304,7 +323,8 @@ function Start({ quiz, user, onPlay, onCancel }) {
   useEffect(() => {
     api('/quizmasters').then((d) => {
       setQms(d.quizmasters);
-      setChoice(d.default);
+      const last = localStorage.getItem(QM_KEY);
+      setChoice(d.quizmasters.some((m) => m.id === last) ? last : d.default);
     }, setLoadErr);
   }, []);
 
@@ -318,6 +338,7 @@ function Start({ quiz, user, onPlay, onCancel }) {
         body: { username: user, quizmaster_id: choice },
         editKey: getEditKey(quiz.id) || undefined,
       });
+      localStorage.setItem(QM_KEY, choice);
       saveAttempt(a.attempt_id, a.attempt_token, user, quiz.id);
       onPlay(a.attempt_id);
     } catch (e2) {
@@ -329,24 +350,25 @@ function Start({ quiz, user, onPlay, onCancel }) {
   return (
     <form onSubmit={start} className="start">
       <Err error={loadErr} />
-      {!qms && !loadErr && <p>Loading quizmasters...</p>}
+      {!qms && !loadErr && <Skel rows={3} label="Loading quizmasters" />}
       {qms && (
         <fieldset>
-          <legend>Choose your quizmaster</legend>
+          <legend>Quizmaster</legend>
           {qms.map((m) => (
             <label key={m.id} className="choice">
               <input type="radio" name={`qm-${quiz.id}`} value={m.id} checked={choice === m.id} onChange={() => setChoice(m.id)} />
               <span>
-                <strong>{m.name}</strong> - {m.tagline}
+                <strong>{m.name}</strong> <small>{m.tagline}</small>
               </span>
             </label>
           ))}
         </fieldset>
       )}
-      <button type="submit" disabled={busy || !qms}>{busy ? 'Starting...' : 'Start quiz'}</button>{' '}
-      {onCancel && <button type="button" onClick={onCancel}>Cancel</button>}
+      <div className="actions">
+        <Btn type="submit" variant="primary" icon="play" disabled={busy || !qms} title={!qms ? 'Loading quizmasters' : undefined}>{busy ? 'Starting...' : 'Start'}</Btn>
+        {onCancel && <Btn variant="ghost" onClick={onCancel}>Cancel</Btn>}
+      </div>
       <Err error={err} />
-      {getEditKey(quiz.id) && <p className="meta">You own this quiz, so your attempts are listed but not ranked.</p>}
     </form>
   );
 }

@@ -6,6 +6,7 @@ import Edit from './Edit.jsx';
 import Bell from './Bell.jsx';
 import { QuizPage } from './Library.jsx';
 import Ico from './icons.jsx';
+import { Btn, Skel, Tip, ToastHost } from './ui.jsx';
 
 const USER_KEY = 'qm_username';
 const CURRENT_KEY = 'qm_current_attempt';
@@ -85,7 +86,7 @@ export default function App() {
   }
 
   let body;
-  if (checking) body = <p role="status">Loading...</p>;
+  if (checking) body = <Skel rows={3} />;
   else if (!user) body = <Login onLogin={login} initialError={restoreErr} />;
   else if (view.name === 'play')
     body = (
@@ -118,23 +119,23 @@ export default function App() {
           <nav aria-label="Main">
             <button type="button" onClick={() => go('library')} aria-current={view.name === 'library' ? 'page' : undefined}><Ico n="library" />Library</button>
             <button type="button" onClick={() => go('leaderboard')} aria-current={view.name === 'leaderboard' ? 'page' : undefined}><Ico n="board" />Leaderboard</button>
-            <button type="button" onClick={() => go('me')} aria-current={view.name === 'me' ? 'page' : undefined}><Ico n="history" />My history</button>
+            <button type="button" onClick={() => go('me')} aria-current={view.name === 'me' ? 'page' : undefined}><Ico n="history" />History</button>
             <div className="side-foot">
               <Bell viewKey={view.name} onEdit={(quizId) => setView({ name: 'edit', quizId })} onBoard={(quizId) => setView({ name: 'leaderboard', quizId })} />
               <span className="who">
-                <span className="whoname">Playing as <strong>{user}</strong>{' '}</span>
-                <button type="button" className="link" onClick={logout}><Ico n="user" />Switch user</button>
+                <button type="button" className="link" onClick={logout} aria-label={`Signed in as ${user} — switch user`} title={`Signed in as ${user} — switch user`}><Ico n="user" /><span className="whoname">{user}</span></button>
               </span>
             </div>
           </nav>
         )}
       </aside>
       <div className="content">
-        {health?.ai_mode === 'stub' && <p className="notice">Demo mode (no AI key): questions are generated without AI.</p>}
-        {healthErr && <p className="error" role="alert">Server health check failed: {errorText(healthErr)}</p>}
+        {health?.ai_mode === 'stub' && <p className="notice">Demo mode (no AI key)</p>}
+        {healthErr && <p className="error" role="alert">Server check failed: {errorText(healthErr)}</p>}
         <main>{body}</main>
         <Footer />
       </div>
+      <ToastHost />
     </div>
   );
 }
@@ -143,28 +144,22 @@ export function NotFound({ title, onLibrary }) {
   return (
     <section className="card">
       <h2>{title}</h2>
-      <p>The link may be mistyped, or the quiz may have been removed.</p>
-      <button type="button" onClick={onLibrary}>Back to library</button>
+      <p className="meta">The link may be wrong, or the quiz was removed.</p>
+      <Btn icon="back" onClick={onLibrary}>Library</Btn>
     </section>
   );
 }
 
 function Footer() {
   const [health, setHealth] = useState(null);
-  const [costs, setCosts] = useState(null);
   useEffect(() => {
     api('/health').then(setHealth, () => {});
-    api('/costs').then(setCosts, () => {});
   }, []);
-  const spent = costs?.providers?.reduce((n, p) => n + p.spent_usd, 0);
-  const budget = costs?.providers?.reduce((n, p) => n + p.budget_usd, 0);
   return (
     <footer className="site">
       <p>
-        AI mode: {health ? (health.ai_mode === 'live' ? 'live' : 'demo (no AI key)') : 'unknown'}
-        {spent != null && <> | AI spend ${spent.toFixed(2)} of ${budget.toFixed(2)} budget</>}
+        AI: {health ? (health.ai_mode === 'live' ? 'live' : 'demo (no AI key)') : 'unknown'}
       </p>
-      <p>Each upload becomes a quiz in a shared library.</p>
     </footer>
   );
 }
@@ -190,12 +185,11 @@ function Login({ onLogin, initialError }) {
 
   return (
     <form onSubmit={submit} className="card">
-      <h2>Pick a username</h2>
-      <p>3-20 characters: letters, digits, _ or -. No password: anyone using the same name is the same player.</p>
+      <h2>Username <Tip text="3-20 characters: letters, digits, _ or -. No password: anyone using the same name is the same player." /></h2>
       <label htmlFor="username">Username</label>
       <input id="username" value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" required
         aria-describedby={err ? 'username-err' : undefined} />
-      <button type="submit" disabled={busy || !name.trim()}>{busy ? 'Checking...' : 'Continue'}</button>
+      <p><Btn type="submit" variant="primary" icon="next" disabled={busy || !name.trim()} title={!name.trim() ? 'Enter a username first' : undefined}>{busy ? 'Checking...' : 'Continue'}</Btn></p>
       <div id="username-err"><Err error={err} /></div>
     </form>
   );
@@ -204,19 +198,19 @@ function Login({ onLogin, initialError }) {
 function Results({ result, go }) {
   return (
     <section className="card">
-      <h2>Results{result.display_name ? ` for ${result.display_name}` : ''}</h2>
-      <p className="score">
-        Score: {result.correct} / {result.total}
-      </p>
-      <p>Hints used: {result.hints_used}</p>
+      <h2>Results{result.display_name ? ` - ${result.display_name}` : ''}</h2>
+      <p className="score">{result.correct} / {result.total}</p>
+      <p>{result.hints_used} hints used</p>
       {result.verdict && (
         <blockquote>
           <p>{result.verdict}</p>
           {result.quizmaster && <footer>{result.quizmaster.name}</footer>}
         </blockquote>
       )}
-      <button type="button" onClick={() => go('library')}>Back to library</button>{' '}
-      <button type="button" onClick={() => go('leaderboard')}>Overall leaderboard</button>
+      <p className="actions">
+        <Btn variant="primary" icon="library" onClick={() => go('library')}>Library</Btn>
+        <Btn icon="board" onClick={() => go('leaderboard')}>Overall</Btn>
+      </p>
       <QuizBoard quizId={result.quiz_id} mine={result.display_name} />
     </section>
   );
@@ -241,21 +235,20 @@ function Leaderboard({ user, quizId, onSelect }) {
   return (
     <section>
       <h2>Leaderboard</h2>
-      <label htmlFor="board">Leaderboard</label>{' '}
-      <select id="board" value={quizId} onChange={(e) => onSelect(e.target.value)}>
+      <select id="board" aria-label="Leaderboard" value={quizId} onChange={(e) => onSelect(e.target.value)}>
         <option value="">Overall (all quizzes)</option>
         {quizzes.map((q) => <option key={q.id} value={q.id}>{label(q)}</option>)}
         {!known && !qErr && quizzes.length > 0 && <option value={quizId}>Selected quiz</option>}
       </select>
       <Err error={qErr} />
-      {!quizId && <p>Total correct answers across all quizzes, counting your best attempt per quiz. Uploaders of a quiz are not ranked on it.</p>}
+      {!quizId && <p className="meta">Best attempt per quiz. <Tip text="Total correct answers across all quizzes, counting your best attempt per quiz. Uploaders of a quiz are not ranked on it." /></p>}
       <Err error={err} />
-      {!data && !err && <p>Loading...</p>}
-      {data && data.entries.length === 0 && <p>{quizId ? 'No attempts on this quiz yet.' : 'No scores yet.'} Play a quiz from the library to get on the board.</p>}
+      {!data && !err && <Skel rows={4} label="Loading leaderboard" />}
+      {data && data.entries.length === 0 && <p className="meta">{quizId ? 'No attempts yet.' : 'No scores yet.'} Play a quiz to get on the board.</p>}
       {data && data.entries.length > 0 && (quizId ? <QuizTable entries={data.entries} mine={user} /> : (
         <div className="scroll"><table>
           <thead>
-            <tr><th>Rank</th><th>Player</th><th>Correct</th><th>Quizzes played</th><th>Attempts</th></tr>
+            <tr><th>Rank</th><th>Player</th><th>Correct</th><th>Quizzes</th><th>Attempts</th></tr>
           </thead>
           <tbody>
             {data.entries.map((e) => (
@@ -280,14 +273,14 @@ function History({ user, onPlay }) {
     <section>
       <h2>My history</h2>
       <Err error={err} />
-      {!data && !err && <p>Loading...</p>}
+      {!data && !err && <Skel rows={4} label="Loading history" />}
       {data && (
         <>
-          <p>
-            {data.total_correct} correct answers over {data.quizzes_played} quizzes.
+          <p className="meta">
+            {data.total_correct} correct over {data.quizzes_played} quizzes
           </p>
           {data.attempts.length === 0 ? (
-            <p>No quizzes played yet. Pick one in the library to start.</p>
+            <p className="meta">Nothing played yet.</p>
           ) : (
             <div className="scroll"><table>
               <thead>
@@ -300,7 +293,7 @@ function History({ user, onPlay }) {
                     <tr key={a.attempt_id}>
                       <td>
                         {a.quiz_title}
-                        {a.counts_for_leaderboard === false && <small> (doesn't count — your own upload)</small>}
+                        {a.counts_for_leaderboard === false && <small title="Your own upload"> (not ranked)</small>}
                       </td>
                       <td>{a.correct} / {a.total}</td>
                       <td>{a.hints_used}</td>
@@ -308,9 +301,9 @@ function History({ user, onPlay }) {
                       <td>{new Date(a.started_at).toLocaleString()}</td>
                       <td>
                         {local ? (
-                          <button type="button" onClick={() => onPlay(local)}>{a.finished ? 'View result' : 'Resume'}</button>
+                          <Btn icon={a.finished ? 'flag' : 'play'} onClick={() => onPlay(local)}>{a.finished ? 'Result' : 'Resume'}</Btn>
                         ) : (
-                          !a.finished && <small>Started in another browser</small>
+                          !a.finished && <small>Other browser</small>
                         )}
                       </td>
                     </tr>
@@ -333,10 +326,10 @@ function QuizBoard({ quizId, mine }) {
   }, [quizId]);
   return (
     <section>
-      <h3>Leaderboard for this quiz</h3>
+      <h3>This quiz</h3>
       <Err error={err} />
-      {!data && !err && <p>Loading...</p>}
-      {data && data.entries.length === 0 && <p>No attempts on this quiz yet.</p>}
+      {!data && !err && <Skel rows={3} label="Loading leaderboard" />}
+      {data && data.entries.length === 0 && <p className="meta">No attempts yet.</p>}
       {data && data.entries.length > 0 && <QuizTable entries={data.entries} mine={mine} />}
     </section>
   );
@@ -353,7 +346,7 @@ function QuizTable({ entries, mine }) {
             {entries.map((e, i) => (
               <tr key={i} className={e.display_name === mine ? 'me' : undefined}>
                 <td>{e.counts_for_leaderboard ? e.rank : '-'}</td>
-                <td>{e.display_name}{!e.counts_for_leaderboard && <small> (owner, not ranked)</small>}</td>
+                <td>{e.display_name}{!e.counts_for_leaderboard && <small title="Quiz owner"> (not ranked)</small>}</td>
                 <td>{e.correct} / {e.total}</td>
                 <td>{e.hints_used}</td>
               </tr>

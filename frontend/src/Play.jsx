@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api, ApiError, getToken, locationText, markDone } from './api.js';
 import { Err } from './App.jsx';
+import { Btn, Skel } from './ui.jsx';
 
 export default function Play({ attemptId, onFinished, onLeave }) {
   const token = getToken(attemptId);
@@ -87,14 +88,34 @@ export default function Play({ attemptId, onFinished, onLeave }) {
     setErr(null);
   }
 
+  // Shortcuts: 1-4 select, Enter submit, H hint. Latest closure kept in a ref so the listener is bound once.
+  const keys = useRef(null);
+  keys.current = (e) => {
+    if (!att || e.ctrlKey || e.metaKey || e.altKey) return;
+    const cur = att.questions[idx];
+    if (!cur || cur.answer || busy) return;
+    const t = e.target;
+    if (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type !== 'radio')) return;
+    if (/^[1-4]$/.test(e.key) && Number(e.key) <= cur.options.length) setSelected(Number(e.key) - 1);
+    else if ((e.key === 'h' || e.key === 'H') && att.hints_total > 0 && att.hints_remaining > 0) hint(cur);
+    else if (e.key === 'Enter' && selected !== null && t.tagName !== 'BUTTON') answer({ preventDefault() {} }, cur);
+    else return;
+    e.preventDefault();
+  };
+  useEffect(() => {
+    const on = (e) => keys.current(e);
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, []);
+
   if (loadErr)
     return (
       <section className="card">
         <Err error={loadErr} />
-        <button type="button" onClick={onLeave}>Back to library</button>
+        <Btn icon="back" onClick={onLeave}>Library</Btn>
       </section>
     );
-  if (!att) return <p>Loading quiz...</p>;
+  if (!att) return <Skel rows={5} label="Loading quiz" />;
 
   const q = att.questions[idx];
   const total = att.questions.length;
@@ -105,7 +126,6 @@ export default function Play({ attemptId, onFinished, onLeave }) {
     <section className="play">
       <div className="card">
         <h2>{att.quizmaster.name}</h2>
-        <p className="meta">Playing as {att.display_name}</p>
         <blockquote>
           <p>{att.quizmaster.intro}</p>
         </blockquote>
@@ -114,7 +134,7 @@ export default function Play({ attemptId, onFinished, onLeave }) {
       <form className="card" onSubmit={(e) => answer(e, q)}>
         <div className="progress" aria-hidden="true"><div style={{ width: `${(q.number / total) * 100}%` }} /></div>
         <p className="meta">
-          Question {q.number} of {total} - answered {answered}/{total} - source: {locationText(q.source_location)}
+          Question {q.number}/{total} - {locationText(q.source_location)}
         </p>
         <fieldset disabled={!!a || busy === 'answer'}>
           <legend className="question">{q.text}</legend>
@@ -132,9 +152,10 @@ export default function Play({ attemptId, onFinished, onLeave }) {
                 />
                 <span>
                   {opt}
-                  {a && i === a.correct_index && ' (correct answer)'}
-                  {a && i === a.selected_index && i !== a.correct_index && ' (your answer)'}
+                  {a && i === a.correct_index && ' (correct)'}
+                  {a && i === a.selected_index && i !== a.correct_index && ' (yours)'}
                 </span>
+                {!a && i < 4 && <kbd aria-hidden="true">{i + 1}</kbd>}
               </label>
             );
           })}
@@ -149,21 +170,24 @@ export default function Play({ attemptId, onFinished, onLeave }) {
         )}
 
         {!a && (
-          <p>
-            <button type="submit" disabled={selected === null || !!busy}>{busy === 'answer' ? 'Checking...' : 'Submit answer'}</button>{' '}
+          <div className="actions">
+            <Btn type="submit" variant="primary" icon="check" disabled={selected === null || !!busy}
+              title={selected === null ? 'Select an answer first' : 'Enter'}>{busy === 'answer' ? 'Checking...' : 'Submit'} <kbd aria-hidden="true">Enter</kbd></Btn>
             {att.hints_total > 0 && (
-              <button type="button" onClick={() => hint(q)} disabled={!!busy || att.hints_remaining <= 0}>
-                {busy === 'hint' ? 'Getting hint...' : `Hint (${att.hints_remaining} of ${att.hints_total} left)`}
-              </button>
+              <Btn icon="hint" onClick={() => hint(q)} disabled={!!busy || att.hints_remaining <= 0}
+                title={att.hints_remaining <= 0 ? 'No hints left' : 'Press H'}
+                aria-label={`Hint, ${att.hints_remaining} of ${att.hints_total} left`}>
+                {busy === 'hint' ? 'Getting hint...' : `Hint ${att.hints_remaining}/${att.hints_total}`} <kbd aria-hidden="true">H</kbd>
+              </Btn>
             )}
-          </p>
+          </div>
         )}
 
         <div aria-live="polite">
           {a && (
             <div className={a.correct ? 'result ok' : 'result bad'}>
-              <p className="verdict">{a.correct ? 'Correct!' : 'Incorrect.'} The answer is: {q.options[a.correct_index]}</p>
-              <p>Source ({locationText(a.source_location || q.source_location)}):</p>
+              <p className="verdict">{a.correct ? 'Correct!' : 'Incorrect.'} Answer: {q.options[a.correct_index]}</p>
+              <p className="meta">Source - {locationText(a.source_location || q.source_location)}</p>
               <blockquote className="quote">
                 <p>{a.source_quote}</p>
               </blockquote>
@@ -180,19 +204,20 @@ export default function Play({ attemptId, onFinished, onLeave }) {
       </form>
 
       <nav className="card" aria-label="Questions">
-        <button type="button" onClick={() => goTo(idx - 1)} disabled={idx === 0 || !!busy}>Previous</button>{' '}
-        <button type="button" onClick={() => goTo(idx + 1)} disabled={idx === total - 1 || !!busy}>Next</button>{' '}
-        <button
-          type="button"
+        <Btn icon="back" onClick={() => goTo(idx - 1)} disabled={idx === 0 || !!busy}>Prev</Btn>
+        <Btn icon="next" onClick={() => goTo(idx + 1)} disabled={idx === total - 1 || !!busy}>Next</Btn>
+        <Btn
+          variant={answered === total ? 'primary' : undefined}
+          icon="flag"
           disabled={!!busy}
           onClick={() => {
             if (answered < total && !window.confirm(`${total - answered} unanswered questions will count as wrong. Finish now?`)) return;
             finish();
           }}
         >
-          {busy === 'finish' ? 'Finishing...' : answered === total ? 'See results' : 'Finish quiz'}
-        </button>{' '}
-        <button type="button" onClick={onLeave} disabled={!!busy}>Leave (resume later)</button>
+          {busy === 'finish' ? 'Finishing...' : answered === total ? 'Results' : 'Finish'}
+        </Btn>
+        <Btn variant="ghost" onClick={onLeave} disabled={!!busy} title="Leave and resume later">Leave</Btn>
       </nav>
     </section>
   );
