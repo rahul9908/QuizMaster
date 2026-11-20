@@ -31,7 +31,13 @@ Not configured yet; the user adds them to `.env` later. Everything must work in 
 
 ## Decisions (user-approved)
 - Hints are free (no penalty), max 3 per player per quiz. Leaderboard = total correct answers.
-- Only the first attempt per player per quiz counts; max 2 attempts per IP per quiz (kept at 2 after the security review; the throwaway-name risk is a documented limitation).
+- No teacher/student accounts or logins; stay within the brief (shared library, usernames, overall leaderboard). Accounts and assignments go in the README under "What I'd add next".
+- v2 (user-approved direction, contract pending review):
+  - Unlimited attempts per player per quiz. The per-IP attempt limit is removed. Each attempt shows as `name`, `name (2)`, `name (3)`…
+  - The uploader gets a secret edit key on upload. With it they can regenerate the whole quiz, regenerate one question, or hand-edit a question (the source quote must exist in the document). Only manual; never automatic. Budget guard plus a rate limit apply.
+  - Edits never delete scores. Only a re-upload (a new quiz) starts a fresh per-quiz leaderboard.
+  - The uploader gets a stats panel: attempts, average score, hardest questions, hint use, cost.
+- Superseded: "only the first attempt counts" and "max 2 attempts per IP per quiz".
 - A quiz never counts toward the leaderboard for players whose attempt came from the IP that uploaded it (`uploader_ip` stored on the quiz).
 - Source location is shown before answering; the full quote is shown after.
 - Voice (xAI) later, not now.

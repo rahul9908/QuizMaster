@@ -1,4 +1,4 @@
-# The Quizmaster API (v1 contract)
+# The Quizmaster API (v2, user-approved)
 
 The frontend builds only against this file. Any API change updates this file in the same task.
 
@@ -26,13 +26,13 @@ Every non-2xx response, including validation errors and unhandled exceptions, ha
 | 400 | `BAD_REQUEST` | Malformed request the framework can't parse (e.g. broken multipart body) |
 | 404 | `NOT_FOUND` | Unknown route |
 | 404 | `PLAYER_NOT_FOUND` | Username has no player |
-| 404 | `QUIZ_NOT_FOUND` | Unknown quiz id |
+| 404 | `QUIZ_NOT_FOUND` | Unknown quiz id. Also returned by every owner endpoint for a missing/wrong `X-Edit-Key` (same response on purpose: no oracle) |
 | 404 | `ATTEMPT_NOT_FOUND` | Unknown attempt id **or** missing/wrong `X-Attempt-Token` (same response on purpose: no existence oracle) |
-| 404 | `QUESTION_NOT_FOUND` | Question id not in this attempt's quiz |
+| 404 | `QUESTION_NOT_FOUND` | Question id not in this attempt's quiz. On owner endpoints: not a *current* question of the quiz; `details.reason: "superseded"` when the id existed but was replaced by another edit (reload the editor) |
 | 405 | `METHOD_NOT_ALLOWED` | Wrong HTTP method for a known route |
 | 408 | `REQUEST_TIMEOUT` | Upload body not fully received within `UPLOAD_TIMEOUT_S` |
 | 409 | `QUIZ_NOT_READY` | Quiz is `processing` or `failed`. `details.status` |
-| 409 | `ATTEMPT_EXISTS` | Player already has an attempt for this quiz (only one is allowed) |
+| 409 | `QUIZ_BUSY` | Owner edit/regeneration refused. `details.status`: `regenerating` (whole-quiz regeneration running) or `editing` (another question edit on this quiz is in flight; retry in a moment) |
 | 409 | `ATTEMPT_FINISHED` | Answer or hint after the attempt was finished |
 | 409 | `ALREADY_ANSWERED` | Question already answered in this attempt |
 | 409 | `HINT_LIMIT_REACHED` | 3 hints already used in this quiz |
@@ -40,8 +40,9 @@ Every non-2xx response, including validation errors and unhandled exceptions, ha
 | 413 | `FILE_TOO_LARGE` | Upload exceeds `UPLOAD_MAX_MB` |
 | 415 | `FILE_REJECTED` | Unsupported type. `details.reason`: `bad_extension` |
 | 422 | `VALIDATION_ERROR` | Bad body/params. `details.fields`: `[{"field": "username", "issue": "..."}]` |
+| 422 | `INVALID_QUESTION` | Hand edit failed validation. `details.issues`: list of every problem found, from `quote_not_found`, `bad_options` (need 4 distinct non-empty), `bad_correct_index` (0-3), `hint_reveals_answer`, `bad_hints` (need 3 hints), `empty_text`, `too_long` |
 | 422 | `INVALID_USERNAME` | Username fails normalization rules. `details.issue` |
-| 429 | `RATE_LIMITED` | Per-IP limit hit. `details.limit` (e.g. `uploads`) |
+| 429 | `RATE_LIMITED` | Limit hit. `details.limit`: `uploads`, `players`, `attempt_starts`, `regenerations` (per quiz, not per IP) |
 | 429 | `GENERATION_QUEUE_FULL` | Too many quizzes generating/queued |
 | 500 | `INTERNAL_ERROR` | Anything unexpected (logged server-side, generic message) |
 | 503 | `AI_UNAVAILABLE` | Provider down/timing out when a call is needed, or the AI module failed to load (then `/api/quizmasters`, upload, starting an attempt and the cost endpoints return this; `/api/health` still answers with `ai_mode: stub`, `generation_available: false`) |
@@ -64,6 +65,8 @@ Content problems are found during background processing, so they arrive as a `fa
 | `interrupted` | Server restarted mid-processing ("interrupted, please re-upload") |
 | `internal_error` | Unexpected server-side bug during generation (details only in server logs) |
 
+A failed **regeneration** never makes the quiz `failed`: the old version stays live and `last_regen_error` (same codes) is set on the Quiz object.
+
 ## Limits (env-configurable)
 
 | Env var | Default | Meaning |
@@ -74,10 +77,11 @@ Content problems are found during background processing, so they arrive as a `fa
 | `UPLOAD_TIMEOUT_S` | `60` | Seconds allowed to receive the whole upload body; slower → 408 `REQUEST_TIMEOUT`. A queue slot is reserved only after the file is fully received and validated |
 | `UPLOAD_RATE_LIMIT` | `5/hour` | Uploads per client IP |
 | `PLAYER_CREATE_RATE_LIMIT` | `30/hour` | Player creations per client IP |
+| `ATTEMPT_START_RATE_LIMIT` | `60/hour` | Attempt starts (`POST /quizzes/{id}/attempts`) per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "attempt_starts"` |
 | `MAX_CONCURRENT_GENERATIONS` | `2` | Quizzes generating at once |
 | `GENERATION_QUEUE_MAX` | `10` | Waiting uploads beyond that; more → 429 `GENERATION_QUEUE_FULL` |
 | `HINTS_PER_QUIZ` | `3` | Hints per player per quiz |
-| `ATTEMPTS_PER_IP_PER_QUIZ` | `2` | Attempts (across all usernames) one client IP may start per quiz; more → 429 `RATE_LIMITED` with `details.limit: "attempts"`. Makes the "throwaway name to learn answers" trick harder; not airtight (no auth per the brief) |
+| `REGENERATIONS_PER_QUIZ` | `10/hour` | Owner regenerations (whole + single question) per quiz; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations"`. Budget guard also applies (503 `BUDGET_EXHAUSTED`) |
 | `OPENROUTER_BUDGET_USD` | `1.00` | Local spend cap for OpenRouter (owned by ai-agent) |
 | `XAI_BUDGET_USD` | `0` | Local spend cap for xAI (voice not built) |
 | `AI_MODE` | auto | `stub` forces stub; otherwise `live` when a key is set |
@@ -87,13 +91,16 @@ Content problems are found during background processing, so they arrive as a `fa
 
 Rate-limit values use the form `N/second`, `N/minute`, `N/hour` or `N/day`.
 
-Client IP = the socket peer, or the last `X-Forwarded-For` entry when the peer is in `TRUSTED_PROXIES` (the frontend proxy). XFF from anyone else is ignored. The attempts-per-IP limit is permanent for that quiz, so its 429 sends `Retry-After: 86400` only because every 429 must carry one.
+Client IP = the socket peer, or the last `X-Forwarded-For` entry when the peer is in `TRUSTED_PROXIES` (the frontend proxy). XFF from anyone else is ignored.
 
 ## Identity
 
 - **Player** = normalized username. Anyone who types the same name is that player (accepted limitation: no passwords per the brief).
 - **Attempt**: `POST /api/quizzes/{id}/attempts` returns `attempt_id` and a random `attempt_token` (shown once, stored server-side as a hash). Every answer, hint, finish and resume call must send header `X-Attempt-Token: <token>`. The frontend keeps it in `localStorage` keyed by attempt id. Knowing someone's username does not let you answer or spend hints in their attempt.
-- One attempt per player per quiz (DB `UNIQUE(player_id, quiz_id)`); it is the one that counts. A lost token means that attempt can't be continued; the player cannot start another.
+- **Unlimited attempts** per player per quiz. Each gets `attempt_number` (1, 2, 3... per player per quiz, allocated in the insert transaction, DB `UNIQUE(player_id, quiz_id, attempt_number)`) and `display_name`: `rahul`, `rahul (2)`, `rahul (3)`. A lost token only loses that attempt; start a new one.
+- **Owner** = holder of the `edit_key` returned once by `POST /api/quizzes` (stored hashed; unrecoverable if lost). Sent as header `X-Edit-Key` on owner endpoints. Wrong/missing key -> 404 `QUIZ_NOT_FOUND`.
+- **Uploader attempts** (`X-Edit-Key` sent on attempt start, or client IP = `uploader_ip`) are flagged at start. They are listed everywhere but have `counts_for_leaderboard: false` and no rank.
+- **Scores survive edits.** Questions are immutable rows. An edit or regeneration inserts a new question row (new id) and marks the old one superseded; nothing is deleted. Each attempt snapshots its question ids at start and each answer stores `correct` at answer time, so past scores never change. An attempt in progress during an edit **keeps playing its original questions** (old rows keep their options, hints and quote; the answer key is never altered under a player). Only attempts started afterwards get the new version. (Choice for the user: the alternative is force-restarting in-progress attempts, which loses their progress.)
 
 ### Username rules
 
@@ -141,18 +148,19 @@ Errors: 422 `INVALID_USERNAME`, 422 `VALIDATION_ERROR`, 429 `RATE_LIMITED`.
   "total_correct": 14,
   "quizzes_played": 2,
   "attempts": [
-    { "attempt_id": "a_1b2c", "quiz_id": "q_8f3a", "quiz_title": "biology.pdf", "correct": 7, "total": 8, "hints_used": 2, "finished": true, "started_at": "...", "counts_for_leaderboard": true }
+    { "attempt_id": "a_1b2c", "quiz_id": "q_8f3a", "quiz_title": "biology.pdf", "attempt_number": 1, "display_name": "rahul_01", "correct": 7, "total": 8, "hints_used": 2, "finished": true, "started_at": "...", "counts_for_leaderboard": true }
   ]
 }
 ```
-`counts_for_leaderboard` is `false` when the attempt was played from the same client IP that uploaded the quiz; such attempts are still listed and playable, but are excluded from `total_correct` and the leaderboard.
+`counts_for_leaderboard` is `false` for uploader attempts (see Identity); they are listed but excluded from `total_correct` and the leaderboards. `total_correct` uses the overall formula under `GET /api/leaderboard`. All attempts are listed, newest first.
 Errors: 404 `PLAYER_NOT_FOUND`, 422 `INVALID_USERNAME`.
 
 ### POST /api/quizzes
 Upload a document. `multipart/form-data`, one field `file`. Returns immediately; processing runs in the background.
 ```json
-202 { "id": "q_8f3a", "status": "processing" }
+202 { "id": "q_8f3a", "status": "processing", "edit_key": "k3x...43 chars" }
 ```
+`edit_key` appears **only in this response**. The frontend stores it in `localStorage` keyed by quiz id.
 Errors: 400/415 `FILE_REJECTED`, 408 `REQUEST_TIMEOUT`, 413 `FILE_TOO_LARGE`, 422 `VALIDATION_ERROR` (no `file` field), 429 `RATE_LIMITED`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED` (live mode, guard already refusing), 503 `AI_UNAVAILABLE`.
 
 The quiz `title` starts as the sanitized filename and becomes the generated title once `ready`.
@@ -185,20 +193,26 @@ Errors: 404 `QUIZ_NOT_FOUND`.
   "failure_reason": null,
   "question_count": 8,
   "ai_mode": "stub",
+  "version": 1,
+  "regenerating": false,
+  "last_regen_error": null,
   "created_at": "2026-11-20T05:31:00Z"
 }
 ```
-`source_type`: `pdf | txt`. `location_type`: `page` (pdf) | `lines` (txt). `status`: `processing | ready | failed`. `question_count` is 0 unless `ready`. `ai_mode` = mode the quiz was generated in.
+`source_type`: `pdf | txt`. `location_type`: `page` (pdf) | `lines` (txt). `status`: `processing | ready | failed`. `question_count` is 0 unless `ready`. `ai_mode` = mode the quiz was generated in. `version` increments on every whole-quiz regeneration. **Whole-quiz regeneration adds no new `status`**: `status` stays `ready` and `regenerating` is `true` while it runs. Why: the old version stays fully playable meanwhile (no downtime, no stranded players), the swap is one transaction on success, and on failure the old version simply stays. Poll `GET /api/quizzes/{id}` to see `regenerating` flip.
 
 ### POST /api/quizzes/{quiz_id}/attempts
-Start the player's (single) attempt.
+Start a new attempt (a player may start any number). Snapshots the quiz's current question set.
 
-Request `{ "username": "rahul_01", "quizmaster_id": "deadpan" }` (`quizmaster_id` optional, defaults to `default` from `/api/quizmasters`; fixed for the whole attempt)
+Request `{ "username": "rahul_01", "quizmaster_id": "deadpan" }` plus optional header `X-Edit-Key` (marks the attempt as an uploader attempt; a wrong key is silently ignored) (`quizmaster_id` optional, defaults to `default` from `/api/quizmasters`; fixed for the whole attempt)
 ```json
 201 {
   "attempt_id": "a_51c2",
   "attempt_token": "x3J...43 chars",
   "quiz_id": "q_8f3a",
+  "attempt_number": 2,
+  "display_name": "rahul_01 (2)",
+  "quiz_version": 1,
   "quizmaster": { "id": "deadpan", "name": "Professor Deadpan", "intro": "<in-character intro line>" },
   "hints_total": 3,
   "hints_remaining": 3,
@@ -221,15 +235,18 @@ Request `{ "username": "rahul_01", "quizmaster_id": "deadpan" }` (`quizmaster_id
 }
 ```
 Never included: correct index, source quote, hints, reactions.
-Errors: 404 `QUIZ_NOT_FOUND`, 404 `PLAYER_NOT_FOUND`, 409 `QUIZ_NOT_READY`, 409 `ATTEMPT_EXISTS`, 422 `INVALID_USERNAME`, 422 `VALIDATION_ERROR` (unknown `quizmaster_id`), 429 `RATE_LIMITED` (`details.limit: "attempts"`).
+Errors: 404 `QUIZ_NOT_FOUND`, 404 `PLAYER_NOT_FOUND`, 409 `QUIZ_NOT_READY`, 422 `INVALID_USERNAME`, 422 `VALIDATION_ERROR` (unknown `quizmaster_id`).
 
 ### GET /api/attempts/{attempt_id}
-Resume after a page reload. Header `X-Attempt-Token`.
+Resume after a page reload. Header `X-Attempt-Token`. Always returns the attempt's own snapshot, even if the quiz was edited since.
 ```json
 200 {
   "attempt_id": "a_51c2",
   "quiz_id": "q_8f3a",
   "username": "rahul_01",
+  "attempt_number": 2,
+  "display_name": "rahul_01 (2)",
+  "quiz_version": 1,
   "finished": false,
   "quizmaster": { "id": "deadpan", "name": "...", "intro": "..." },
   "hints_total": 3,
@@ -284,20 +301,80 @@ Header `X-Attempt-Token`. No body. Unanswered questions count as wrong and lock.
   "correct": 7,
   "total": 8,
   "hints_used": 2,
+  "display_name": "rahul_01 (2)",
   "verdict": "<in-character verdict line>",
   "finished_at": "2026-11-20T05:40:00Z"
 }
 ```
 Errors: 404 `ATTEMPT_NOT_FOUND`.
 
-### GET /api/leaderboard
-Query: `limit` (1–100, default 50).
+### GET /api/quizzes/{quiz_id}/leaderboard
+Per-quiz board. Query: `limit` (1-100, default 50). One row per attempt that has at least one answer or is finished (empty abandoned attempts are hidden).
 ```json
 200 { "entries": [
-  { "rank": 1, "username": "rahul_01", "total_correct": 14, "quizzes_played": 2 }
+  { "rank": 1, "display_name": "rahul_01 (2)", "username": "rahul_01", "attempt_number": 2, "correct": 7, "total": 8,
+    "hints_used": 1, "finished_at": "2026-11-20T05:40:00Z", "quiz_version": 1, "counts_for_leaderboard": true },
+  { "rank": null, "display_name": "owner", "username": "owner", "attempt_number": 1, "correct": 8, "total": 8,
+    "hints_used": 0, "finished_at": "...", "quiz_version": 1, "counts_for_leaderboard": false }
 ] }
 ```
-`total_correct` = correct answers across each player's single attempt per quiz (counted as answered, finished or not), excluding attempts made from the quiz uploader's IP. Players with only excluded attempts are not listed. `quizzes_played` = counted attempts started (the player page counts all attempts). Order: `total_correct` desc, `quizzes_played` asc, `username` asc. Equal (`total_correct`, `quizzes_played`) share a rank.
+Order: `correct` desc, `hints_used` asc, `finished_at` asc (`finished_at` is `null` for unfinished attempts, which sort after finished ones on a full tie). Rows tied on all three share a rank. Uploader attempts (`counts_for_leaderboard: false`) are shown with `rank: null`, listed after ranked rows. Rows keep their own `total`; rank is by `correct`, so if an edit changed the question count, totals can differ between rows (shown per row). Errors: 404 `QUIZ_NOT_FOUND`.
+
+### GET /api/leaderboard
+Overall board; scores follow the username across quizzes. Query: `limit` (1-100, default 50).
+```json
+200 { "entries": [
+  { "rank": 1, "username": "rahul_01", "total_correct": 14, "quizzes_played": 2, "attempts": 5 }
+] }
+```
+**Formula: `total_correct` = sum over quizzes of the player's BEST counted attempt on that quiz** (most `correct`, then fewest `hints_used`). Replays cannot farm points: only beating your best on a quiz raises the total, by at most that quiz's question count. `quizzes_played` = quizzes with at least one counted attempt. `attempts` = counted attempts (all quizzes). Uploader attempts are excluded; players with none are not listed. Order: `total_correct` desc, `quizzes_played` asc, `username` asc; equal (`total_correct`, `quizzes_played`) share a rank. 
+
+## Owner endpoints
+
+All need header `X-Edit-Key`; wrong/missing -> 404 `QUIZ_NOT_FOUND`. The quiz must be `ready` (else 409 `QUIZ_NOT_READY`). Edits and regeneration never touch existing attempts or scores (see Identity). `QuestionFull`:
+```json
+{ "id": "qn_9", "number": 1, "text": "...", "options": ["...","...","...","..."], "correct_index": 1,
+  "source_quote": "...", "source_location": { "type": "page", "page": 12 },
+  "hints": [ { "level": 1, "text": "..." }, { "level": 2, "text": "..." }, { "level": 3, "text": "..." } ] }
+```
+
+### GET /api/quizzes/{quiz_id}/edit
+```json
+200 { "quiz": <Quiz>, "questions": [ <QuestionFull>, ... ] }
+```
+Current version only. Together with the owner endpoints below, the only place answers are returned before a player answers, and only to the key holder.
+
+### POST /api/quizzes/{quiz_id}/regenerate
+No body. Regenerates the whole quiz in the background (same queue and concurrency cap as uploads). Returns at once; the old version stays playable until the swap.
+```json
+202 { "id": "q_8f3a", "status": "ready", "regenerating": true }
+```
+On success `version` increments and new attempts get the new questions; on failure the old version stays and `last_regen_error` is set. Errors: 404 `QUIZ_NOT_FOUND`, 409 `QUIZ_BUSY` (already regenerating), 429 `RATE_LIMITED` (`regenerations`), 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`.
+
+### POST /api/quizzes/{quiz_id}/questions/{question_id}/regenerate
+No body. Replaces one question (same document, new question; the old row is superseded). Synchronous (bounded by the AI deadline). Returns the new `QuestionFull` (new id, same `number`). Takes one generation slot while it runs (shared cap with uploads and whole regenerations). The avoid-list given to the AI is every current question's text and source quote. Errors: 404 `QUIZ_NOT_FOUND`, 404 `QUESTION_NOT_FOUND` (not a current question of this quiz), 409 `QUIZ_BUSY`, 429 `RATE_LIMITED`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`. A failed call leaves the question unchanged.
+
+### PATCH /api/quizzes/{quiz_id}/questions/{question_id}
+Hand edit. Any subset of `text`, `options`, `correct_index`, `hints`, `source_quote`; unspecified fields keep their values.
+```json
+{ "text": "...", "options": ["a","b","c","d"], "correct_index": 2,
+  "hints": ["vague","closer","specific"], "source_quote": "exact text from the document" }
+```
+Same validation as generated questions: `source_quote` must appear in the stored document (whitespace-normalized) and `source_location` is **recomputed** from it (never client-supplied); exactly 4 distinct non-empty options; `correct_index` 0-3; 3 hints, none containing the correct option's text. Zero AI cost. Returns the new `QuestionFull` (new id, same `number`). A body that changes nothing returns the current question unchanged (no new row); an empty body is 422 `VALIDATION_ERROR`. One edit per quiz at a time; of two concurrent edits to the same question one wins and the other gets 409 `QUIZ_BUSY` or 404 `QUESTION_NOT_FOUND` (`reason: superseded`). Errors: 404 `QUIZ_NOT_FOUND`, 404 `QUESTION_NOT_FOUND`, 409 `QUIZ_BUSY`, 422 `INVALID_QUESTION`, 422 `VALIDATION_ERROR`.
+
+### GET /api/quizzes/{quiz_id}/stats
+Owner stats panel. Includes uploader attempts. `attempts` counts attempts with at least one answer or finished (empty abandoned ones are ignored). With no such attempts, `avg_correct`, `avg_percent` and `hints.avg_per_attempt` are `null` (not 0) and every `percent_correct` is `null`.
+```json
+200 {
+  "quiz_id": "q_8f3a", "version": 2,
+  "attempts": 12, "finished_attempts": 9, "unique_players": 5,
+  "avg_correct": 5.8, "avg_percent": 72.5,
+  "hints": { "total_used": 14, "avg_per_attempt": 1.2 },
+  "questions": [ { "id": "qn_9", "number": 1, "text": "...", "answered": 10, "percent_correct": 40.0, "hints_used": 6 } ],
+  "cost": { "total_usd": 0.0071, "make_usd": 0.0042, "edit_usd": 0.0029 }
+}
+```
+`questions` lists the **current** version's questions; use `percent_correct` to find the hardest. Counts include only answers to that exact question row, so a freshly edited question starts at `answered: 0` (`percent_correct: null`). Attempt-level numbers span all versions. Errors: 404 `QUIZ_NOT_FOUND`.
 
 ### GET /api/quizzes/{quiz_id}/cost
 What one quiz cost, from the provider-reported ledger.
@@ -306,11 +383,12 @@ What one quiz cost, from the provider-reported ledger.
   "quiz_id": "q_8f3a",
   "ai_mode": "live",
   "make": { "total_usd": 0.0042, "calls": 2, "by_provider": { "openrouter": 0.0042, "xai": 0 } },
+  "edit": { "total_usd": 0.0029, "calls": 3, "by_provider": { "openrouter": 0.0029, "xai": 0 } },
   "play": { "total_usd": 0, "calls": 0, "by_provider": { "openrouter": 0, "xai": 0 } },
-  "total_usd": 0.0042
+  "total_usd": 0.0071
 }
 ```
-`play` is normally 0: hints and persona lines are generated with the quiz, so playing makes no AI calls. Stub-mode quizzes report 0.
+`make` = original generation; `edit` = every whole-quiz and single-question regeneration (hand edits cost 0). `play` is normally 0: hints and persona lines are generated with the quiz, so playing makes no AI calls. Stub-mode quizzes report 0.
 Errors: 404 `QUIZ_NOT_FOUND`.
 
 ### GET /api/costs
@@ -332,7 +410,7 @@ Overall spend against budget.
 
 ---
 
-## Not in v1
+## Not in v2
 
 - Voice: xAI speech is a possible later addition. No endpoint now.
-- Quiz deletion, practice replays, auth/passwords.
+- Quiz deletion, auth/passwords, recovering a lost edit key, restoring a superseded question version.
