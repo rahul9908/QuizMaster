@@ -1,0 +1,36 @@
+# The Quizmaster
+
+HoloTutor engineering take-home. The full brief is at `C:\Users\rahul\Downloads\The-Quizmaster.html`. Read it when a requirement is unclear.
+
+## What we're building
+Upload a PDF or text file (1 to a few hundred pages) → the AI quizmaster (a character we design) writes 5–10 multiple-choice questions, each showing where in the document it came from → players pick a username, play with up to 3 hints per quiz, and scores follow them to an overall leaderboard. Simple React UI.
+
+## Stack
+Python 3.12 + FastAPI + SQLite (backend), React + Vite (frontend), docker compose. OpenRouter for text, xAI for optional speech. No other outside services.
+
+## How evaluators will test it (every change must survive these)
+1. A clean machine with only Docker, following the README.
+2. Cheating: they read network traffic and call the API directly.
+3. Documents written to mislead the quizmaster.
+4. AI provider cut off mid-quiz.
+5. "What did one quiz cost to make and to play?" The app must know, and stop before the key limit, not after.
+
+## Workflow
+- The user approves every step before it runs. One scoped task per agent call; agents report back and stop.
+- Builders: backend-agent, ai-agent, frontend-agent. Reviewers: security-agent, ai-qa-agent, release-agent. Git: deploy-agent.
+- Reviewers run at two checkpoints: after the core backend works, and before submission.
+- After each approved step, deploy-agent makes one local commit. Never rewrite history; the evaluators read it.
+- **No GitHub yet.** No remote, no push, no repo creation until the user says so.
+- Every builder appends to `docs/build-log.md`: UTC timestamp, task, decisions + why, AI mistakes caught.
+
+## API keys
+Not configured yet; the user adds them to `.env` later. Everything must work in stub mode without keys. Never create, request, or log real keys.
+
+## Time budget
+3 hours of build time. Choose what matters, and record what was cut and why in the build log.
+
+## Open decisions (ask the user when reached)
+- Do hints reduce the score? Is the leaderboard total points or percentage?
+- First attempt counts, or best attempt?
+- Voice (xAI) now or later?
+- Source quote shown after answering (default) or before?
