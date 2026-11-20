@@ -144,7 +144,7 @@ def test_live_persona_leak_falls_back_to_pool(write, live):
     [httpx.ReadTimeout("t")] * 3,
     [(503, None, None)] * 3,
     [(429, None, None), (500, None, None), (502, None, None)],
-    [httpx.ConnectError("refused")],
+    [httpx.ConnectError("refused")] * 3,
     [(400, None, None)],
 ])
 def test_live_provider_failure(write, live, replies):
@@ -154,6 +154,13 @@ def test_live_provider_failure(write, live, replies):
     assert e.value.failure_code == "ai_unavailable"
     assert len(fake.chat_requests) == len(replies)  # max 3 attempts; no retry on 4xx/connect errors
     assert ai.quiz_cost("L6")["make"]["calls"] == len(replies)  # every attempt is in the ledger
+
+
+def test_connect_error_retried_free(write, live):
+    live(FakeOpenRouter([httpx.ConnectError("x"), httpx.ConnectError("x"), (200, model_reply(_good()), 0.002)]))
+    quiz = ai.generate_quiz("L7c", write("c.txt", "\n".join(SENTENCES)), "txt")
+    assert len(quiz.questions) == 8
+    assert abs(ai.quiz_cost("L7c")["make"]["total_usd"] - 0.002) < 1e-9
 
 
 def test_live_retry_recovers(write, live):
@@ -246,3 +253,14 @@ def test_live_deadline(write, live, monkeypatch):
     with pytest.raises(QuizGenerationError) as e:
         ai.generate_quiz("D1", write("c.txt", "\n".join(SENTENCES)), "txt")
     assert e.value.failure_code == "ai_unavailable" and fake.chat_requests == []
+
+
+def test_hint_and_question_giveaways():
+    from app.ai.validate import hint_gives_away, _overlap
+    o = ["The mitochondrial inner membrane", "The nucleus", "The ribosome", "The golgi body"]
+    assert hint_gives_away("Look at the inner membrane of the mitochondrion area: mitochondrial inner", o, 0)
+    assert hint_gives_away("It is not the nucleus.", o, 0)
+    assert hint_gives_away("Bigger? It is more than the ribosome in size.", o, 0)
+    assert not hint_gives_away("Think about energy production.", o, 0)
+    assert _overlap("Which part is the mitochondrial inner membrane?", o[0]) >= 0.6
+    assert _overlap("Which organelle makes energy?", o[0]) < 0.6

@@ -22,6 +22,38 @@ def mentions(text: str, phrase: str) -> bool:
     return bool(p) and re.search(r"(?<!\w)" + re.escape(p) + r"(?!\w)", _key(text)) is not None
 
 
+_STOP = frozenset("""a an the of in on at to for and or is are was were be been it its this that these those with by as
+from which what who whom whose how why when where does do did not no than more less most least into about
+и в во не на с со что как к по из за от для это был была были быть или но а то же ли бы у о об при до""".split())
+
+
+def _content(s: str) -> set[str]:
+    return {w for w in re.findall(r"\w+", s.casefold()) if w not in _STOP and len(w) > 2}
+
+
+def _overlap(text: str, option: str) -> float:
+    """Share of the option's content words that also appear in `text`."""
+    o = _content(option)
+    return len(o & _content(text)) / len(o) if o else 0.0
+
+
+def hint_gives_away(hint: str, opts: list[str], ci: int) -> bool:
+    """Verbatim correct option, >=60% of its content words, or an elimination of an option
+    ("is not X", "more/less than X" where X matches an option)."""
+    if mentions(hint, opts[ci]) or _overlap(hint, opts[ci]) >= 0.6:
+        return True
+    h = _key(hint)
+    for i, o in enumerate(opts):
+        ok = _key(o)
+        if not ok:
+            continue
+        e = re.escape(ok)
+        if re.search(rf"\b(is|are|was|were|isn't|aren't|not|never|neither|nor|rule[sd]? out|excludes?)\s+(a\s+|an\s+|the\s+)?{e}", h) \
+                or re.search(rf"\b(more|less|fewer|greater|smaller|larger|higher|lower)\b[^.?!]{{0,30}}\bthan\s+{e}", h):
+            return True
+    return False
+
+
 def _s(v, lo: int, hi: int) -> str | None:
     if not isinstance(v, str):
         return None
@@ -49,8 +81,10 @@ def check_question(raw, doc: Doc) -> tuple[Question | None, str]:
     if not isinstance(hints, list) or len(hints) != 3 or any(_s(h, 3, 300) is None for h in hints):
         return None, "need exactly 3 hints"
     hints = [_s(h, 3, 300) for h in hints]
-    if any(mentions(h, opts[ci]) for h in hints):
+    if any(hint_gives_away(h, opts, ci) for h in hints):
         return None, "hint reveals the answer"
+    if _overlap(text, opts[ci]) >= 0.6:
+        return None, "question contains the answer"
     quote = raw.get("source_quote")
     if any(INJECT.search(s) for s in [text, *opts, quote if isinstance(quote, str) else ""]):
         return None, "looks like an instruction to the AI"

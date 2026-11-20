@@ -64,7 +64,11 @@ class Generator:
                 if ai is None:
                     raise RuntimeError("app.ai unavailable")
                 row = conn.execute("SELECT source_filename FROM quizzes WHERE id=?", (quiz_id,)).fetchone()
-                extra = {"phase": "edit"} if regen else {}
+                extra = {}
+                if regen:  # ask for different passages than the current version uses
+                    quotes = [r[0] for r in conn.execute(
+                        "SELECT source_quote FROM questions WHERE quiz_id=? AND superseded=0", (quiz_id,))]
+                    extra = {"phase": "edit", "avoid_quotes": quotes}
                 quiz = ai.generate_quiz(quiz_id, path, source_type, filename=row[0] if row else None, **extra)
                 _store(conn, quiz_id, quiz, regen)
                 return

@@ -133,16 +133,16 @@ def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int,
             try:
                 with _client(left) as c:
                     r = c.post("/chat/completions", json=body, headers=_auth())
+            except (httpx.ConnectError, httpx.ConnectTimeout):  # never reached the provider: $0, retry
+                budget.settle(rid, tokens_in=0, tokens_out=0, cost=0.0, cost_source="none", status="network_error")
+                settled = True
+                continue
             except httpx.TimeoutException:
                 # Unknown whether the provider billed it: book the worst case (errs toward stopping early).
                 budget.settle(rid, tokens_in=0, tokens_out=0, cost=worst, cost_source="reserved_estimate",
                               status="timeout")
                 settled = True
                 continue
-            except httpx.ConnectError:  # never reached the provider: nothing billed
-                budget.settle(rid, tokens_in=0, tokens_out=0, cost=0.0, cost_source="none", status="network_error")
-                settled = True
-                raise QuizGenerationError("ai_unavailable", "The AI provider could not be reached.")
             except httpx.TransportError:  # failed after sending: may have been billed
                 budget.settle(rid, tokens_in=0, tokens_out=0, cost=worst, cost_source="reserved_estimate",
                               status="network_error")
