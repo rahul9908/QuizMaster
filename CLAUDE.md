@@ -40,6 +40,6 @@ Not configured yet; the user adds them to `.env` later. Everything must work in 
 - Superseded: "only the first attempt counts" and "max 2 attempts per IP per quiz".
 - The uploader is detected by edit key only (the browser holding it). Their attempts are shown but never ranked. Changed from the IP rule after security review 2: on one machine everyone shares an IP.
 - Source location is shown before answering; the full quote is shown after.
-- Voice (xAI) later, not now.
+- Voice (xAI) is built: each quizmaster is an animated illustrated character (original SVG) with moods (idle, thinking, happy, excited, sad, proud, disappointed) and an xAI voice for its intro, reactions and verdict only (not questions). Lines are cached, budget-guarded (XAI_BUDGET_USD), and silent fallback when unavailable.
 - The player picks the quizmaster when starting an attempt: The Archivist, Captain Quizbeard, or Professor Deadpan (default). The persona changes the intro, reactions and verdict only. Questions, options and hints are the same for everyone.
 - API contract: `docs/api.md` (approved v1).
