@@ -3,6 +3,7 @@ import { api, errorText, getToken } from './api.js';
 import Library from './Library.jsx';
 import Play from './Play.jsx';
 import Edit from './Edit.jsx';
+import Bell from './Bell.jsx';
 import { QuizPage } from './Library.jsx';
 
 const USER_KEY = 'qm_username';
@@ -114,6 +115,7 @@ export default function App() {
             <button type="button" onClick={() => go('library')} aria-current={view.name === 'library' ? 'page' : undefined}>Library</button>
             <button type="button" onClick={() => go('leaderboard')} aria-current={view.name === 'leaderboard' ? 'page' : undefined}>Leaderboard</button>
             <button type="button" onClick={() => go('me')} aria-current={view.name === 'me' ? 'page' : undefined}>My history</button>
+            <Bell viewKey={view.name} onEdit={(quizId) => setView({ name: 'edit', quizId })} onBoard={(quizId) => setView({ name: 'leaderboard', quizId })} />
             <span className="who">
               Playing as <strong>{user}</strong>{' '}
               <button type="button" className="link" onClick={logout}>Switch user</button>

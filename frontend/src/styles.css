@@ -63,3 +63,10 @@ textarea, .optrow input:not([type="radio"]) { font: inherit; width: 100%; paddin
 .correct-opt { color: #1b5e20; font-weight: 600; }
 .bar { background: #eee; height: 0.6rem; width: 6rem; border-radius: 3px; overflow: hidden; }
 .bar div { background: #2e7d32; height: 100%; }
+
+.bell { position: relative; display: inline-block; }
+.bell .badge { background: #b00020; color: #fff; border-radius: 8px; padding: 0 6px; }
+.bell .panel { position: absolute; right: 0; z-index: 10; width: 22rem; max-width: 90vw; max-height: 70vh; overflow: auto; background: #fff; color: #000; border: 1px solid #888; padding: 0.5rem; }
+.bell .panel ul { list-style: none; margin: 0; padding: 0; }
+.bell .panel li { border-bottom: 1px solid #ddd; padding: 0.4rem 0; }
+.bell .panel p { margin: 0.2rem 0; }

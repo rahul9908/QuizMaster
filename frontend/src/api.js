@@ -101,6 +101,10 @@ export function errorText(err) {
       if (d.limit === 'regenerations') return `Too many regenerations for this quiz. Try again in ${retryText(err.retryAfter)}.`;
       return `Too many requests${d.limit ? ` (${d.limit})` : ''}. Try again in ${retryText(err.retryAfter)}.`;
     case 'GENERATION_QUEUE_FULL': return `Too many quizzes are being generated right now. Try again in ${retryText(err.retryAfter)}.`;
+    case 'QUIZ_NOT_RETRYABLE':
+      return d.reason === 'file_missing' || d.failure_code === 'file_missing'
+        ? 'The uploaded file is no longer on the server, so this quiz cannot be retried. Upload the file again.'
+        : 'This quiz cannot be retried (the problem is with the file itself). Upload a different file.';
     case 'INTERNAL_ERROR': return 'The server hit an unexpected error. Please try again.';
     case 'REQUEST_TIMEOUT': return 'The upload took too long to arrive and was cancelled. Check your connection and try again.';
     case 'AI_UNAVAILABLE': return 'The AI quizmaster is unavailable right now. Please try again later.';
@@ -112,6 +116,16 @@ export function errorText(err) {
 // Edit keys (quiz owner): localStorage key per quiz id. Lost with browser data; the server cannot recover it.
 export const saveEditKey = (quizId, key) => localStorage.setItem('qm_editkey:' + quizId, key);
 export const getEditKey = (quizId) => localStorage.getItem('qm_editkey:' + quizId);
+
+// ponytail: localStorage keeps no upload time, so "newest 50" is just the last 50 found.
+export function ownedQuizKeys() {
+  const out = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k.startsWith('qm_editkey:')) out.push({ quiz_id: k.slice(11), edit_key: localStorage.getItem(k) });
+  }
+  return out.slice(-50);
+}
 
 const REGEN_ERRORS = {
   scanned: 'the PDF has no text layer', encrypted: 'the PDF is password-protected', corrupt: 'the file could not be parsed',

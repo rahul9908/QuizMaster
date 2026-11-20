@@ -203,3 +203,25 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Decisions: Used the path /leaderboard (nginx already falls back to index.html) rather than /?quiz=, so a plain "/" stays the library. Removed the separate 'quizboard' view; the per-quiz table is now a shared QuizTable used by the results screen and this page. Unknown quiz id in the URL still fetches and shows as "Selected quiz". No new dependencies.
 - Verified: npm run build, docker compose up --build frontend, Edge via playwright-core: select options, URL change, reload keeps selection, back works, owner row shows "(owner, not ranked)".
 - AI mistakes: none found.
+
+## 2026-11-20T09:05Z - frontend-agent: retry failed quizzes
+- Task: Retry button on failed quizzes (library + /quiz/:id) via POST /api/quizzes/{id}/retry with X-Edit-Key.
+- Decisions: One shared `Failed` component. Owner (edit key in localStorage) + `retryable` -> Retry; owner + not retryable -> "Upload a different file"; non-owner -> "Only the uploader can retry". After a 202 the list/page reloads, which shows processing and resumes existing polling (no new poll code). Added QUIZ_NOT_RETRYABLE message (file_missing vs file problem); other errors reuse existing messages.
+- Verified: npm run build and docker compose up --build frontend only. Not exercised end-to-end (told not to create quizzes on the running app).
+- AI mistakes: none found.
+
+## 2026-11-20T UTC - backend-agent: POST /api/quizzes/{id}/retry
+- Added owner-only retry for failed quizzes (codes ai_unavailable, too_few_questions, interrupted, internal_error, budget_exhausted) plus `retryable` on the Quiz object. Others: 409 QUIZ_NOT_RETRYABLE; not failed: 409 QUIZ_NOT_READY; missing file: 409 QUIZ_NOT_RETRYABLE reason file_missing.
+- Decisions: shares the per-IP `uploads` rate limit (no new env var; retries cost the same AI work as an upload). Order: validate, budget, rate limit, reserve queue slot, then atomic `UPDATE ... WHERE status='failed' AND failure_code=?` so only one concurrent retry wins; any failure after reserving releases the slot. ai_mode is refreshed to the current mode on retry. No restore logic needed for refused requests since the claim is the last step before submit (submit failure restores the failed state).
+- Tests in backend/tests/test_retry.py. AI mistakes: none found.
+
+## 2026-11-20T10:00Z - frontend-agent: owner notification bell + "ask owner to retry"
+- Task: Bell in top bar (owners only) polling POST /api/notifications/query every 15 s; non-owner "Ask the owner to retry" via POST /api/quizzes/{id}/retry-requests.
+- Decisions: New Bell.jsx; owned quizzes read from the existing qm_editkey:* localStorage entries (no upload time is stored, so "newest 50" is just the last 50 found). Always queries with since_id null and derives unread as id > qm_notif_seen (localStorage), so the panel can show history; opening marks all seen. Re-polls on view change so the bell appears right after a first upload. Ask-to-retry reuses the shared Failed component: after asking it polls GET /quizzes/{id} every 5 s; processing hands over to the parent's existing poll, ready shows "Ready - play now". Reused CopyLink (added a label prop). No new dependencies.
+- Verified: npm run build and docker compose up --build frontend only. Not exercised end-to-end (no data created on the running app; backend endpoints being built concurrently).
+- AI mistakes: none found.
+
+## 2026-11-20T10:30Z - backend-agent: notifications + retry requests
+- Added `notifications` table (created idempotently), `POST /api/quizzes/{id}/retry-requests`, `POST /api/notifications/query`; env RETRY_REQUEST_RATE_LIMIT (20/hour), NOTIFICATIONS_RATE_LIMIT (240/hour). Contract in docs/api.md.
+- Decisions: notification rows are written inside the same transaction as the state change (finish, `_store`, failure update) so they can't diverge. "Since the quiz last failed" = id greater than the newest `quiz_failed` notification, so no extra column; startup's interrupted-marking also writes a `quiz_failed` row to keep that anchor. Failed whole-regeneration emits `quiz_failed` retryable=false (quiz stays ready). RETRYABLE moved to worker.py (main re-exports) to avoid a circular import. Query endpoint compares every pair with the existing constant-time check and always 200s.
+- Tests: backend/tests/test_notifications.py. AI mistakes: none found.

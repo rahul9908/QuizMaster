@@ -45,9 +45,7 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
                 {q.source_filename} ({q.source_type.toUpperCase()}) - {new Date(q.created_at).toLocaleString()}
               </p>
               {q.status === 'processing' && <p className="status" aria-live="polite">Processing: the quizmaster is writing questions...</p>}
-              {q.status === 'failed' && (
-                <p className="status failed">Failed: {q.failure_reason || q.failure_code || 'unknown reason'}</p>
-              )}
+              {q.status === 'failed' && <Failed quiz={q} user={user} onRetried={load} />}
               {q.status === 'ready' && (
                 <>
                   <p className="status ready">
@@ -75,6 +73,69 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
           ))}
         </ul>
       </section>
+    </>
+  );
+}
+
+// Failed quiz: reason plus retry (owner, retryable), "upload a different file", or owner-only hint.
+function Failed({ quiz, user, onRetried }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const [asked, setAsked] = useState(null); // null | 'sent' | 'already'
+  const [ready, setReady] = useState(false);
+  const owner = !!getEditKey(quiz.id);
+
+  // After asking, keep watching the quiz: processing hands over to the parent's poll, ready shows a play button.
+  useEffect(() => {
+    if (!asked || ready) return;
+    const t = setInterval(async () => {
+      try {
+        const q = await api(`/quizzes/${quiz.id}`);
+        if (q.status === 'ready') setReady(true);
+        else if (q.status === 'processing') onRetried();
+      } catch { /* keep polling */ }
+    }, 5000);
+    return () => clearInterval(t);
+  }, [asked, ready, quiz.id]);
+
+  async function ask() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await api(`/quizzes/${quiz.id}/retry-requests`, { method: 'POST', body: { username: user } });
+      setAsked(r.already ? 'already' : 'sent');
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function retry() {
+    setBusy(true);
+    setErr(null);
+    try {
+      await api(`/quizzes/${quiz.id}/retry`, { method: 'POST', editKey: getEditKey(quiz.id) });
+      onRetried(); // reload shows processing and resumes polling
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <p className="status failed">Failed: {quiz.failure_reason || quiz.failure_code || 'unknown reason'}. This quiz cannot be played.</p>
+      {!owner && !(quiz.retryable && user) && <p className="meta">Only the uploader can retry.</p>}
+      {!owner && quiz.retryable && user && !asked && (
+        <p><button type="button" onClick={ask} disabled={busy}>{busy ? 'Sending...' : 'Ask the owner to retry'}</button></p>
+      )}
+      {asked && !ready && <p className="meta" role="status">{asked === 'sent' ? 'Request sent' : 'Already requested'}. This updates when the owner retries.</p>}
+      {ready && <p><button type="button" onClick={onRetried}>Ready — play now</button></p>}
+      {owner && quiz.retryable && (
+        <p><button type="button" onClick={retry} disabled={busy}>{busy ? 'Retrying...' : 'Retry'}</button></p>
+      )}
+      {owner && !quiz.retryable && <p className="meta">This cannot be fixed by retrying. Upload a different file.</p>}
+      <Err error={err} />
     </>
   );
 }
@@ -147,7 +208,7 @@ function Cost({ id }) {
   );
 }
 
-export function CopyLink({ id }) {
+export function CopyLink({ id, label = 'Copy link' }) {
   const url = `${window.location.origin}/quiz/${id}`;
   const [state, setState] = useState(null); // 'copied' | 'manual'
   async function copy() {
@@ -160,7 +221,7 @@ export function CopyLink({ id }) {
   }
   return (
     <>
-      <button type="button" onClick={copy}>Copy link</button>
+      <button type="button" onClick={copy}>{label}</button>
       {state === 'copied' && <small role="status"> Link copied.</small>}
       {state === 'manual' && (
         <input readOnly value={url} aria-label="Quiz link" size={Math.min(url.length, 50)} autoFocus onFocus={(e) => e.target.select()} />
@@ -173,6 +234,7 @@ export function CopyLink({ id }) {
 export function QuizPage({ quizId, user, onPlay, onLibrary }) {
   const [quiz, setQuiz] = useState(null);
   const [err, setErr] = useState(null);
+  const [reload, setReload] = useState(0);
   useEffect(() => {
     let stop = false;
     let timer;
@@ -189,7 +251,7 @@ export function QuizPage({ quizId, user, onPlay, onLibrary }) {
     }
     load();
     return () => { stop = true; clearTimeout(timer); };
-  }, [quizId]);
+  }, [quizId, reload]);
 
   return (
     <section className="card">
@@ -203,7 +265,7 @@ export function QuizPage({ quizId, user, onPlay, onLibrary }) {
             {quiz.hints_per_attempt != null && <>Hints per attempt: {quiz.hints_per_attempt}.</>}
           </p>
           {quiz.status === 'processing' && <p className="status" aria-live="polite">Processing: the quizmaster is still writing questions. This page updates by itself.</p>}
-          {quiz.status === 'failed' && <p className="status failed">Failed: {quiz.failure_reason || quiz.failure_code || 'unknown reason'}. This quiz cannot be played.</p>}
+          {quiz.status === 'failed' && <Failed quiz={quiz} user={user} onRetried={() => setReload((n) => n + 1)} />}
           {quiz.status === 'ready' && <Start quiz={quiz} user={user} onPlay={onPlay} />}
           <p><CopyLink id={quiz.id} /></p>
         </>
