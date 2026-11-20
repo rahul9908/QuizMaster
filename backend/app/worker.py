@@ -25,6 +25,9 @@ FAILURE_CODES = {
 }
 
 
+RETRYABLE = {"ai_unavailable", "too_few_questions", "interrupted", "internal_error", "budget_exhausted"}
+
+
 class Generator:
     def __init__(self, db_path: str, max_concurrent: int, queue_max: int):
         self.db_path = db_path
@@ -76,13 +79,16 @@ class Generator:
                 code, reason = _failure(e)
                 log.warning("quiz %s %s failed: %s (%s)", quiz_id, "regeneration" if regen else "generation",
                             code, type(e).__name__)
-            if regen:  # the old version stays live; just record why
-                conn.execute("UPDATE quizzes SET regenerating=0, last_regen_error=? WHERE id=?", (code, quiz_id))
-            else:
-                conn.execute(
-                    "UPDATE quizzes SET status='failed', failure_code=?, failure_reason=? WHERE id=?",
-                    (code, reason, quiz_id),
-                )
+            with db.tx(conn):
+                if regen:  # the old version stays live; just record why (not retryable: quiz is still ready)
+                    conn.execute("UPDATE quizzes SET regenerating=0, last_regen_error=? WHERE id=?", (code, quiz_id))
+                    db.notify(conn, quiz_id, "quiz_failed", data={"failure_code": code, "retryable": False})
+                else:
+                    conn.execute(
+                        "UPDATE quizzes SET status='failed', failure_code=?, failure_reason=? WHERE id=?",
+                        (code, reason, quiz_id),
+                    )
+                    db.notify(conn, quiz_id, "quiz_failed", data={"failure_code": code, "retryable": code in RETRYABLE})
         finally:
             conn.close()
 
@@ -133,3 +139,4 @@ def _store(conn, quiz_id: str, quiz, regen: bool = False) -> None:
             "version=version+?, regenerating=0, last_regen_error=NULL WHERE id=?",
             (title, int(regen), quiz_id),
         )
+        db.notify(conn, quiz_id, "quiz_ready")

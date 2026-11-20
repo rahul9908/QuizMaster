@@ -32,6 +32,7 @@ Every non-2xx response, including validation errors and unhandled exceptions, ha
 | 405 | `METHOD_NOT_ALLOWED` | Wrong HTTP method for a known route |
 | 408 | `REQUEST_TIMEOUT` | Upload body not fully received within `UPLOAD_TIMEOUT_S` |
 | 409 | `QUIZ_NOT_READY` | Quiz is `processing` or `failed`. `details.status` |
+| 409 | `QUIZ_NOT_RETRYABLE` | `POST .../retry` on a failed quiz whose `failure_code` can't be fixed by retrying (`details.failure_code`), or whose stored file is gone (`details.reason: "file_missing"`) |
 | 409 | `NO_UNUSED_CONTENT` | Single-question regeneration: "No unused passages left in the document." |
 | 409 | `QUIZ_BUSY` | Owner edit/regeneration refused. `details.status`: `regenerating` (whole-quiz regeneration running) or `editing` (another question edit on this quiz is in flight; retry in a moment) |
 | 409 | `ATTEMPT_FINISHED` | Answer or hint after the attempt was finished |
@@ -43,7 +44,7 @@ Every non-2xx response, including validation errors and unhandled exceptions, ha
 | 422 | `VALIDATION_ERROR` | Bad body/params. `details.fields`: `[{"field": "username", "issue": "..."}]` |
 | 422 | `INVALID_QUESTION` | Hand edit failed validation. `details.issues`: list of every problem found, from `quote_not_found`, `bad_options` (need 4 distinct non-empty), `bad_correct_index` (0-3), `hint_reveals_answer`, `bad_hints` (need 3 hints), `empty_text`, `too_long` (also for an over-length `text`/`source_quote`), `duplicate_question` (same text or source quote as another current question) |
 | 422 | `INVALID_USERNAME` | Username fails normalization rules. `details.issue` |
-| 429 | `RATE_LIMITED` | Limit hit. `details.limit`: `uploads`, `players`, `attempt_starts`, `regenerations` (per quiz), `regenerations_ip` (per client IP) |
+| 429 | `RATE_LIMITED` | Limit hit. `details.limit`: `uploads`, `players`, `attempt_starts`, `regenerations` (per quiz), `regenerations_ip` (per client IP), `retry_requests`, `notifications` |
 | 429 | `GENERATION_QUEUE_FULL` | Too many quizzes generating/queued |
 | 500 | `INTERNAL_ERROR` | Anything unexpected (logged server-side, generic message) |
 | 503 | `AI_UNAVAILABLE` | Provider down/timing out when a call is needed, or the AI module failed to load (then `/api/quizmasters`, upload, starting an attempt and the cost endpoints return this; `/api/health` still answers with `ai_mode: stub`, `generation_available: false`) |
@@ -82,6 +83,8 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 | `MAX_CONCURRENT_GENERATIONS` | `2` | Quizzes generating at once |
 | `GENERATION_QUEUE_MAX` | `10` | Waiting uploads beyond that; more → 429 `GENERATION_QUEUE_FULL` |
 | `HINTS_PER_QUIZ` | `3` | Default hints per attempt for new quizzes (owner can change per quiz, 0..5) |
+| `RETRY_REQUEST_RATE_LIMIT` | `20/hour` | `POST .../retry-requests` per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "retry_requests"` |
+| `NOTIFICATIONS_RATE_LIMIT` | `240/hour` | `POST /api/notifications/query` per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "notifications"` |
 | `REGENERATIONS_PER_IP` | `10/hour` | Owner regenerations per client IP across all quizzes; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations_ip"` |
 | `REGENERATIONS_PER_QUIZ` | `10/hour` | Owner regenerations (whole + single question) per quiz; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations"`. Budget guard also applies (503 `BUDGET_EXHAUSTED`) |
 | `OPENROUTER_BUDGET_USD` | `1.00` | Local spend cap for OpenRouter (owned by ai-agent) |
@@ -199,10 +202,11 @@ Errors: 404 `QUIZ_NOT_FOUND`.
   "regenerating": false,
   "last_regen_error": null,
   "hints_per_attempt": 3,
-  "created_at": "2026-11-20T05:31:00Z"
+  "created_at": "2026-11-20T05:31:00Z",
+  "retryable": false
 }
 ```
-`source_type`: `pdf | txt`. `location_type`: `page` (pdf) | `lines` (txt). `status`: `processing | ready | failed`. `question_count` is 0 unless `ready`. `ai_mode` = mode the quiz was generated in. `version` increments on every whole-quiz regeneration. **Whole-quiz regeneration adds no new `status`**: `status` stays `ready` and `regenerating` is `true` while it runs. Why: the old version stays fully playable meanwhile (no downtime, no stranded players), the swap is one transaction on success, and on failure the old version simply stays. Poll `GET /api/quizzes/{id}` to see `regenerating` flip.
+`source_type`: `pdf | txt`. `location_type`: `page` (pdf) | `lines` (txt). `status`: `processing | ready | failed`. `question_count` is 0 unless `ready`. `ai_mode` = mode the quiz was generated in. `version` increments on every whole-quiz regeneration. **Whole-quiz regeneration adds no new `status`**: `status` stays `ready` and `regenerating` is `true` while it runs. Why: the old version stays fully playable meanwhile (no downtime, no stranded players), the swap is one transaction on success, and on failure the old version simply stays. Poll `GET /api/quizzes/{id}` to see `regenerating` flip. `retryable` is `true` only when `status` is `failed` and `failure_code` is one of `ai_unavailable`, `too_few_questions`, `interrupted`, `internal_error`, `budget_exhausted` (see `POST /api/quizzes/{id}/retry`).
 
 ### POST /api/quizzes/{quiz_id}/attempts
 Start a new attempt (a player may start any number). Snapshots the quiz's current question set.
@@ -360,6 +364,46 @@ No body. Regenerates the whole quiz in the background (same queue and concurrenc
 202 { "id": "q_8f3a", "status": "ready", "regenerating": true }
 ```
 On success `version` increments and new attempts get the new questions; on failure the old version stays and `last_regen_error` is set. Errors: 404 `QUIZ_NOT_FOUND`, 409 `QUIZ_BUSY` (already regenerating), 429 `RATE_LIMITED` (`regenerations`), 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`.
+
+### POST /api/quizzes/{quiz_id}/retry
+Exception to the "must be `ready`" rule above: this one needs a `failed` quiz. No body. Re-runs generation from the stored file (same queue and concurrency cap as uploads). Allowed only when `failure_code` is `ai_unavailable`, `too_few_questions`, `interrupted`, `internal_error` or `budget_exhausted`.
+```json
+202 { "id": "q_8f3a", "status": "processing" }
+```
+The quiz goes back to `processing` with `failure_code`/`failure_reason` cleared; poll `GET /api/quizzes/{id}`. Of concurrent retries exactly one gets 202, the rest 409 `QUIZ_NOT_READY` (`details.status: "processing"`). A retry counts against the same per-IP `uploads` rate limit as an upload (no separate limit). A request refused with any error leaves the quiz as it was. Errors: 404 `QUIZ_NOT_FOUND` (also wrong/missing key), 409 `QUIZ_NOT_READY` (`details.status`: quiz is not `failed`), 409 `QUIZ_NOT_RETRYABLE`, 429 `RATE_LIMITED` (`uploads`), 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`.
+
+### POST /api/quizzes/{quiz_id}/retry-requests
+Anyone (no edit key). A player asks the owner to retry a failed quiz. Body `{ "username": "bob" }` (normalised like other usernames; must already exist).
+```json
+201 { "requested": true, "already": false }
+200 { "requested": true, "already": true }
+```
+`already: true` (status 200) when this player already asked since the quiz last failed; no new notification is made. After the quiz fails again they may ask again. Creates a `retry_requested` notification for the owner. Errors: 404 `PLAYER_NOT_FOUND`, 404 `QUIZ_NOT_FOUND`, 409 `QUIZ_NOT_RETRYABLE` (quiz is not `failed`, or its failure can't be fixed by retrying; `details.status`, `details.failure_code`), 422 `INVALID_USERNAME` / `VALIDATION_ERROR`, 429 `RATE_LIMITED` (`retry_requests`).
+
+### POST /api/notifications/query
+Owner inbox. Body (max 50 quizzes; `since_id` optional, >= 0):
+```json
+{ "quizzes": [ { "quiz_id": "q_8f3a", "edit_key": "..." } ], "since_id": 41 }
+```
+```json
+200 {
+  "notifications": [
+    { "id": 44, "quiz_id": "q_8f3a", "quiz_title": "Notes", "type": "attempt_finished",
+      "username": "bob", "data": { "username": "bob", "display_name": "bob", "correct": 4, "total": 5 },
+      "created_at": "2026-11-20T10:00:00Z" }
+  ],
+  "latest_id": 44
+}
+```
+Only quizzes whose edit key matches are included; wrong or unknown pairs are silently ignored (same 200, no way to tell). Newest first, at most 100, only `id > since_id` when given. `latest_id` is the highest id returned (or `since_id`/0 when nothing is returned). Types and `data`:
+| type | `username` | `data` |
+|---|---|---|
+| `retry_requested` | player | `{ "username" }` |
+| `attempt_finished` | player | `{ "username", "display_name", "correct", "total" }` (first finish only; the uploader's own attempts never notify) |
+| `quiz_ready` | null | `{}` (generation, retry or whole-quiz regeneration succeeded) |
+| `quiz_failed` | null | `{ "failure_code", "retryable" }` (generation/retry failed, or restart interrupted it; a failed whole-quiz regeneration also sends this with `retryable: false` because the old version stays live) |
+
+Errors: 422 `VALIDATION_ERROR` (bad body, more than 50 quizzes), 429 `RATE_LIMITED` (`notifications`).
 
 ### POST /api/quizzes/{quiz_id}/questions/{question_id}/regenerate
 No body. Replaces one question (same document, new question; the old row is superseded). Synchronous (bounded by the AI deadline). Returns the new `QuestionFull` (new id, same `number`). Takes one generation slot while it runs (shared cap with uploads and whole regenerations). The avoid-list given to the AI is every current question's text and source quote. Errors: 404 `QUIZ_NOT_FOUND`, 404 `QUESTION_NOT_FOUND` (not a current question of this quiz), 409 `QUIZ_BUSY`, 409 `NO_UNUSED_CONTENT`, 429 `RATE_LIMITED`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`. A failed call leaves the question unchanged.

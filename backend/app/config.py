@@ -27,6 +27,8 @@ class Settings:
     regen_ip_rate: tuple[int, int]
     trusted_proxies: tuple[str, ...]
     upload_timeout_s: float = 60.0
+    retry_request_rate: tuple[int, int] = (20, 3600)
+    notifications_rate: tuple[int, int] = (240, 3600)
 
     @property
     def upload_max_bytes(self) -> int:
@@ -51,6 +53,8 @@ def load_settings() -> Settings:
         hints_per_quiz=int(env("HINTS_PER_QUIZ", "3")),
         regen_rate=parse_rate(env("REGENERATIONS_PER_QUIZ", "10/hour")),
         regen_ip_rate=parse_rate(env("REGENERATIONS_PER_IP", "10/hour")),
+        retry_request_rate=parse_rate(env("RETRY_REQUEST_RATE_LIMIT", "20/hour")),
+        notifications_rate=parse_rate(env("NOTIFICATIONS_RATE_LIMIT", "240/hour")),
         upload_timeout_s=float(env("UPLOAD_TIMEOUT_S", "60")),
         trusted_proxies=tuple(p.strip() for p in env("TRUSTED_PROXIES", "").split(",") if p.strip()),
     )

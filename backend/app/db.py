@@ -1,4 +1,5 @@
 """SQLite schema and connection helpers (stdlib sqlite3)."""
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -101,6 +102,15 @@ BEGIN
     SELECT RAISE(ABORT, 'hint limit reached');
 END;
 CREATE UNIQUE INDEX IF NOT EXISTS questions_current ON questions (quiz_id, number) WHERE superseded = 0;
+CREATE TABLE IF NOT EXISTS notifications (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    quiz_id    TEXT NOT NULL REFERENCES quizzes(id),
+    type       TEXT NOT NULL,
+    username   TEXT,
+    data       TEXT NOT NULL DEFAULT '{}',  -- JSON object
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS notifications_quiz ON notifications (quiz_id, id);
 """
 SCHEMA = SCHEMA.replace("{QUESTIONS_DDL}", QUESTIONS_DDL.format(t="IF NOT EXISTS questions") + ";").replace("{ATTEMPTS_DDL}", ATTEMPTS_DDL.format(t="IF NOT EXISTS attempts") + ";")
 
@@ -128,6 +138,12 @@ def tx(conn: sqlite3.Connection):
         conn.execute("ROLLBACK")
         raise
     conn.execute("COMMIT")
+
+
+def notify(conn, quiz_id: str, type_: str, username=None, data=None) -> None:
+    """Insert a notification row; call inside the caller's transaction."""
+    conn.execute("INSERT INTO notifications (quiz_id, type, username, data, created_at) VALUES (?,?,?,?,?)",
+                 (quiz_id, type_, username, json.dumps(data or {}), now()))
 
 
 def _cols(conn, table: str) -> set:
@@ -185,6 +201,10 @@ def init_db(path: str, default_hints: int = 3) -> None:
             "INSERT INTO attempt_questions (attempt_id, question_id) SELECT a.id, q.id FROM attempts a "
             "JOIN questions q ON q.quiz_id = a.quiz_id AND q.superseded = 0 "
             "WHERE a.id NOT IN (SELECT attempt_id FROM attempt_questions)")
+        conn.execute(
+            "INSERT INTO notifications (quiz_id, type, data, created_at) SELECT id, 'quiz_failed', "
+            "'{\"failure_code\": \"interrupted\", \"retryable\": true}', ? FROM quizzes WHERE status = 'processing'",
+            (now(),))
         conn.execute(
             "UPDATE quizzes SET status = 'failed', failure_code = 'interrupted', "
             "failure_reason = 'interrupted, please re-upload' WHERE status = 'processing'"

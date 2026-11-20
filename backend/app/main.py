@@ -192,6 +192,8 @@ def question_out(q) -> dict:
             "options": json.loads(q["options"]), "source_location": json.loads(q["source_location"])}
 
 
+RETRYABLE = worker.RETRYABLE
+
 QUIZ_SELECT = ("SELECT q.*, CASE WHEN q.status='ready' THEN "
                "(SELECT COUNT(*) FROM questions WHERE quiz_id=q.id AND superseded=0) ELSE 0 END AS question_count "
                "FROM quizzes q")
@@ -202,7 +204,8 @@ def quiz_out(row) -> dict:
                                 "failure_code", "failure_reason", "question_count", "ai_mode",
                                 "created_at", "version", "last_regen_error", "hints_per_attempt")} | {
         "location_type": "page" if row["source_type"] == "pdf" else "lines",
-        "regenerating": bool(row["regenerating"])}
+        "regenerating": bool(row["regenerating"]),
+        "retryable": row["status"] == "failed" and row["failure_code"] in RETRYABLE}
 
 
 def display_name(username: str, number: int) -> str:
@@ -326,6 +329,42 @@ class QuizOut(BaseModel):
     last_regen_error: Optional[str]
     hints_per_attempt: int
     created_at: str
+    retryable: bool
+
+
+class RetryOut(BaseModel):
+    id: str
+    status: str
+
+
+class RetryRequestOut(BaseModel):
+    requested: bool
+    already: bool
+
+
+class QuizKey(BaseModel):
+    quiz_id: str = Field(max_length=50)
+    edit_key: str = Field(max_length=200)
+
+
+class NotificationsIn(BaseModel):
+    quizzes: list[QuizKey] = Field(max_length=50)
+    since_id: Optional[StrictInt] = Field(default=None, ge=0)
+
+
+class NotificationOut(BaseModel):
+    id: int
+    quiz_id: str
+    quiz_title: str
+    type: str
+    username: Optional[str]
+    data: dict
+    created_at: str
+
+
+class NotificationsOut(BaseModel):
+    notifications: list[NotificationOut]
+    latest_id: int
 
 
 class SettingsIn(BaseModel):
@@ -816,8 +855,14 @@ def finish(attempt_id: str, token: Optional[str] = Token, conn=Depends(get_db)):
     with db.tx(conn):
         a = load_attempt(conn, attempt_id, token)
         finished_at = a["finished_at"] or db.now()
-        conn.execute("UPDATE attempts SET finished_at=? WHERE id=? AND finished_at IS NULL",
-                     (finished_at, attempt_id))
+        won = conn.execute("UPDATE attempts SET finished_at=? WHERE id=? AND finished_at IS NULL",
+                           (finished_at, attempt_id)).rowcount == 1
+        if won and not a["is_uploader"]:  # first finish only; the owner's own plays aren't news
+            db.notify(conn, a["quiz_id"], "attempt_finished", a["username"], {
+                "username": a["username"], "display_name": display_name(a["username"], a["attempt_number"]),
+                "correct": conn.execute("SELECT COUNT(*) FROM answers WHERE attempt_id=? AND correct=1",
+                                        (attempt_id,)).fetchone()[0],
+                "total": snapshot_total(conn, attempt_id)})
     correct = conn.execute("SELECT COUNT(*) FROM answers WHERE attempt_id=? AND correct=1",
                            (attempt_id,)).fetchone()[0]
     total = snapshot_total(conn, attempt_id)
@@ -996,6 +1041,89 @@ def regenerate_quiz(quiz_id: str, request: Request, conn=Depends(get_db), key: O
         gen.release()
         raise
     return {"id": quiz_id, "status": "ready", "regenerating": True}
+
+
+@api.post("/quizzes/{quiz_id}/retry", response_model=RetryOut, status_code=202)
+def retry_quiz(quiz_id: str, request: Request, conn=Depends(get_db), key: Optional[str] = EditKey):
+    st = request.app.state
+    quiz = require_owner(conn, quiz_id, key)
+    if quiz["status"] != "failed":
+        raise ApiError(409, "QUIZ_NOT_READY", "Only a failed quiz can be retried.", {"status": quiz["status"]})
+    if quiz["failure_code"] not in RETRYABLE:
+        raise ApiError(409, "QUIZ_NOT_RETRYABLE", "This quiz can't be retried. Upload a different file.",
+                       {"failure_code": quiz["failure_code"]})
+    if not os.path.isfile(quiz["stored_path"]):
+        raise ApiError(409, "QUIZ_NOT_RETRYABLE", "The stored file is gone. Please re-upload.",
+                       {"failure_code": quiz["failure_code"], "reason": "file_missing"})
+    ai = require_ai()
+    if ai.ai_mode() == "live" and not ai.generation_available():
+        raise ApiError(503, "BUDGET_EXHAUSTED", "The AI budget is used up; no new work can be started.",
+                       {"provider": "openrouter"})
+    st.limiter.hit(f"upload:{client_ip(request)}", *st.settings.upload_rate, "uploads")  # shares the upload budget
+    if not st.gen.try_reserve():
+        raise ApiError(429, "GENERATION_QUEUE_FULL", "Too many quizzes are being made. Try again shortly.",
+                       retry_after=30)
+    try:  # atomic claim: of N concurrent retries exactly one flips failed -> processing
+        won = conn.execute(
+            "UPDATE quizzes SET status='processing', failure_code=NULL, failure_reason=NULL, ai_mode=? "
+            "WHERE id=? AND status='failed' AND failure_code=?",
+            (ai.ai_mode(), quiz_id, quiz["failure_code"])).rowcount == 1
+        if not won:
+            cur = conn.execute("SELECT status FROM quizzes WHERE id=?", (quiz_id,)).fetchone()
+            raise ApiError(409, "QUIZ_NOT_READY", "This quiz is already being retried.",
+                           {"status": cur["status"] if cur else "processing"})
+    except BaseException:
+        st.gen.release()
+        raise
+    try:
+        st.gen.submit(quiz_id, quiz["stored_path"], quiz["source_type"])
+    except BaseException:
+        st.gen.release()
+        conn.execute("UPDATE quizzes SET status='failed', failure_code=?, failure_reason=? "
+                     "WHERE id=? AND status='processing'", (quiz["failure_code"], quiz["failure_reason"], quiz_id))
+        raise
+    return {"id": quiz_id, "status": "processing"}
+
+
+@api.post("/quizzes/{quiz_id}/retry-requests", response_model=RetryRequestOut)
+def request_retry(quiz_id: str, body: PlayerIn, request: Request, conn=Depends(get_db)):
+    name = normalize_username(body.username)
+    request.app.state.limiter.hit(f"retryreq:{client_ip(request)}", *request.app.state.settings.retry_request_rate,
+                                  "retry_requests")
+    with db.tx(conn):
+        if not conn.execute("SELECT 1 FROM players WHERE username=?", (name,)).fetchone():
+            raise ApiError(404, "PLAYER_NOT_FOUND", "No player with that username.")
+        quiz = conn.execute(QUIZ_SELECT + " WHERE q.id=?", (quiz_id,)).fetchone()
+        if not quiz:
+            raise ApiError(404, "QUIZ_NOT_FOUND", "Quiz not found.")
+        if not quiz_out(quiz)["retryable"]:
+            raise ApiError(409, "QUIZ_NOT_RETRYABLE", "This quiz isn't waiting for a retry.",
+                           {"status": quiz["status"], "failure_code": quiz["failure_code"]})
+        last_fail = conn.execute("SELECT COALESCE(MAX(id), 0) FROM notifications WHERE quiz_id=? "
+                                 "AND type='quiz_failed'", (quiz_id,)).fetchone()[0]
+        already = conn.execute("SELECT 1 FROM notifications WHERE quiz_id=? AND type='retry_requested' "
+                               "AND username=? AND id>?", (quiz_id, name, last_fail)).fetchone()
+        if not already:
+            db.notify(conn, quiz_id, "retry_requested", name, {"username": name})
+    return JSONResponse({"requested": True, "already": bool(already)}, status_code=200 if already else 201)
+
+
+@api.post("/notifications/query", response_model=NotificationsOut)
+def query_notifications(body: NotificationsIn, request: Request, conn=Depends(get_db)):
+    request.app.state.limiter.hit(f"notif:{client_ip(request)}", *request.app.state.settings.notifications_rate,
+                                  "notifications")
+    ids = []
+    for p in body.quizzes:  # every pair is compared, in constant time; bad pairs just drop out
+        row = conn.execute("SELECT edit_key_hash FROM quizzes WHERE id=?", (p.quiz_id,)).fetchone()
+        if key_matches(row["edit_key_hash"] if row else None, p.edit_key) and p.quiz_id not in ids:
+            ids.append(p.quiz_id)
+    rows = conn.execute(
+        "SELECT n.*, q.title AS quiz_title FROM notifications n JOIN quizzes q ON q.id=n.quiz_id "
+        f"WHERE n.quiz_id IN ({','.join('?' * len(ids))}) AND n.id>? ORDER BY n.id DESC LIMIT 100",
+        (*ids, body.since_id or 0)).fetchall() if ids else []
+    return {"notifications": [{**{k: r[k] for k in ("id", "quiz_id", "quiz_title", "type", "username", "created_at")},
+                               "data": json.loads(r["data"])} for r in rows],
+            "latest_id": rows[0]["id"] if rows else (body.since_id or 0)}
 
 
 @api.post("/quizzes/{quiz_id}/questions/{question_id}/regenerate", response_model=QuestionFull)
