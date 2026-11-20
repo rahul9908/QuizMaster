@@ -15,9 +15,9 @@ __all__ = ["init", "ai_mode", "generation_available", "PERSONAS", "DEFAULT_PERSO
 
 
 def chat_reply(quiz_id: str, persona: str, path: str, source_type: str, message: str,
-               question: dict | None = None) -> dict:
+               question: dict | None = None, results: list[dict] | None = None) -> dict:
     """The quizmaster's answer to a player's question about the document (see ai/chat.py)."""
-    return chat.reply(quiz_id, persona, path, source_type, message, question)
+    return chat.reply(quiz_id, persona, path, source_type, message, question, results)
 
 
 def init(db_path: str) -> None:

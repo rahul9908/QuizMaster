@@ -1276,6 +1276,16 @@ def quizmaster_chat(attempt_id: str, body: ChatIn, request: Request, conn=Depend
         question = {"number": q["number"], "text": q["text"], "correct": opts[q["correct_index"]],
                     "chosen": opts[ans["selected_index"]] if ans else None, "quote": q["source_quote"]}
     quiz = conn.execute("SELECT stored_path, source_type FROM quizzes WHERE id=?", (a["quiz_id"],)).fetchone()
+    results = []  # the attempt is finished, so its own answers may be shown to the quizmaster
+    for q in conn.execute("SELECT q.*, a.selected_index AS chosen_index, a.correct AS was_correct FROM questions q "
+                          "JOIN attempt_questions aq ON aq.question_id=q.id "
+                          "LEFT JOIN answers a ON a.attempt_id=aq.attempt_id AND a.question_id=q.id "
+                          "WHERE aq.attempt_id=? ORDER BY q.number", (attempt_id,)):
+        opts = json.loads(q["options"])
+        results.append({"number": q["number"], "text": q["text"],
+                        "chosen": None if q["chosen_index"] is None else opts[q["chosen_index"]],
+                        "correct": opts[q["correct_index"]], "is_correct": bool(q["was_correct"]),
+                        "location": json.loads(q["source_location"]), "quote": q["source_quote"]})
     cap_sql = "SELECT COALESCE(SUM(counted), 0) FROM chat_messages WHERE attempt_id=?"
     with db.tx(conn):  # check + reserve in one write transaction: concurrent requests can't all see room
         if conn.execute(cap_sql, (attempt_id,)).fetchone()[0] >= s.chat_per_attempt:
@@ -1293,7 +1303,7 @@ def quizmaster_chat(attempt_id: str, body: ChatIn, request: Request, conn=Depend
     try:
         try:
             out = ai.chat_reply(a["quiz_id"], a["quizmaster_id"], quiz["stored_path"], quiz["source_type"],
-                                message, question)
+                                message, question, results=results)
             counted = int(out["kind"] == "answer" or bool(out.get("paid", False)))
         except ai.BudgetExhausted:  # refused before any call was made
             out, counted = unavailable, 0

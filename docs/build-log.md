@@ -322,3 +322,20 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - `AI_DAILY_BUDGET_SHARE` fails closed: 0 = no spending, junk/negative = 0.25 with a warning, 1 or more = no cap. (Before, 0 silently turned the cap off.)
 - Known limitation: a question in another language than the document finds no word overlap and gets the nudge. Not fixed.
 - AI mistakes caught: my first test for `paid` used the live fixture for the stub half (the fixture sets a key), which tried a real /key call and was blocked by the no-network guard; split into two tests. Heredocs with quotes broke my shell scripts twice; used files instead.
+
+## 2026-11-20T21:10Z backend-agent: chat gets the player's results
+- `quizmaster_chat` builds the finished attempt's results from its own snapshot (attempt_questions + questions, LEFT JOIN answers, ordered by number: number, text, chosen text or None, correct text, is_correct, location, quote) and passes `results=` to `ai.chat_reply`. Safe to reveal because chat only opens after finishing. Computed before the cap transaction so a failure there has no side effects.
+- Test: fake chat_reply receives one right, one wrong, three unanswered. Docs line added.
+- AI mistakes caught: none.
+
+## 2026-11-20T22:00Z ai-agent: chat about the player's own results
+- `chat_reply(..., results=...)`: a performance-intent regex (wrong, missed, score, how did I do, got right, which ones, where did I, ...) with `results` given skips the document gate. Live: one call; the per-question summary (right/WRONG, player's answer, correct answer, location) plus the passages holding the quotes of up to 3 missed questions (the named question first, "question 3" / "Q3") go inside a nonce-tagged `<results-...>` data block, never the system prompt; injected sentences are stripped from the question text and the reply still gets the INJECT, 3-sentence and plain-text checks. Stub: deterministic "You got 3 of 5. You missed Q2 (page 4)...", no call, `paid: False`; answer text that trips INJECT is left out.
+- Off-topic questions and anything without `results` behave as before. No live calls (free-tier quota used up); mocks only.
+- AI mistakes caught: none yet beyond tests written against my own design; the injection test asserts the text is absent from the system prompt and the user message starts with the data tag.
+
+## 2026-11-20T21:18Z - main session: voice conversation and results-aware chat (finished after agents hit their usage limit)
+- Task: hands-free "Talk" mode with the quizmaster after a quiz (listen, think, speak, listen again), and answers to "where did I go wrong?" from the player's own results. frontend-agent and ai-agent stopped mid-task on their weekly usage limit; the main session reviewed and finished their saved work.
+- Pipeline: browser speech recognition turns speech into text (free), OpenRouter writes the reply from the document or the results, xAI speaks it (browser voice until a key is set). Never listens while the quizmaster speaks; tap to interrupt; 3 silent tries then pause; the chat limit ends the loop; every turn is in the chat log.
+- Verified: 247 backend tests; mocked Playwright voice loop (two turns, auto re-listen, limit stop, End, log) plus the chat, History and voice suites.
+- AI mistakes caught: the performance pattern used `missed?`, which never matches "miss", so "What did I miss?" got the off-topic nudge; fixed to `miss(?:ed|es)?`. One agent test assumed two sentences were in different passages of a tiny document; removed that assertion.
+

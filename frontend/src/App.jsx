@@ -207,7 +207,7 @@ function Results({ result, go, fromHistory }) {
           ? <Btn icon="back" onClick={() => go('me')}>Back to history</Btn>
           : <Btn icon="board" onClick={() => go('leaderboard')}>Overall</Btn>}
       </p>
-      <QuizChat attemptId={result.attempt_id} voice={voice} onMood={setChatMood} name={qm?.name} />
+      <QuizChat attemptId={result.attempt_id} voice={voice} onMood={setChatMood} name={qm?.name} persona={qm?.id} />
       <QuizBoard quizId={result.quiz_id} mine={result.display_name} />
     </section>
   );

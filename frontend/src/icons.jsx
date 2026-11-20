@@ -23,6 +23,7 @@ const P = {
   mute: <path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4zM16 9.5l5 5M21 9.5l-5 5" />,
   mic: <path d="M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" />,
   send: <path d="M4 12L20 4l-5 16-3.5-6.5zM11.5 13.5L20 4" />,
+  talk: <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" />,
   help: <><circle cx="12" cy="12" r="9" /><path d="M9.7 9.5a2.4 2.4 0 1 1 3.4 2.2c-.6.3-1.1.8-1.1 1.6M12 16.6v.1" /></>,
 };
 // The app's mark: a question mark wearing a crown (quiz + master).

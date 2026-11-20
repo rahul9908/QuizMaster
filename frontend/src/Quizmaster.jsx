@@ -41,6 +41,7 @@ export function useVoice(attemptId, persona) {
   const [speaking, setSpeaking] = useState(false);
   const urls = useRef(new Map());
   const cur = useRef(null); // the Audio element or utterance playing now
+  const fin = useRef(null); // resolves the Promise of the line playing now
   const seq = useRef(0); // bumped by every speak and stop, so a reply that arrives late is dropped
   const xaiDown = useRef(false);
   const ctx = useRef(null);
@@ -57,6 +58,9 @@ export function useVoice(attemptId, persona) {
   const stop = useCallback(() => {
     seq.current++;
     cancelAnimationFrame(raf.current);
+    const f = fin.current;
+    fin.current = null;
+    f?.();
     const c = cur.current;
     cur.current = null;
     if (c instanceof HTMLMediaElement) c.pause();
@@ -95,8 +99,11 @@ export function useVoice(attemptId, persona) {
     if (!text || !attemptId || !persona || !mode || mutedRef.current) return;
     stop();
     const my = seq.current;
+    let done;
+    const played = new Promise((res) => { done = res; });
+    fin.current = done; // resolved by stop(): the line ended, was replaced, or was interrupted
     const key = opts.replyId ? `r:${opts.replyId}` : text; // chat replies are spoken by id
-    if (mode === 'xai' && !xaiDown.current) {
+    if (mode === 'xai' && !xaiDown.current && !opts.local) { // local: a line the server would refuse, browser voice only
       let url = urls.current.get(key);
       if (!url) {
         try { // the server picks the tone; `mood` only shapes the browser voice below
@@ -115,10 +122,11 @@ export function useVoice(attemptId, persona) {
         }
       }
       if (my !== seq.current || mutedRef.current) return; // stopped, muted or replaced meanwhile
-      if (url) return playAudio(url);
+      if (url) { playAudio(url); return played; }
       xaiDown.current = true; // 204 (no key, budget used, provider down), error or timeout: browser voice from now on
     }
-    if (synth) sayInBrowser(text, mood);
+    if (synth) { sayInBrowser(text, mood); return played; }
+    fin.current = null;
   }, [attemptId, persona, mode, stop]);
 
   // xAI audio: the mouth follows its measured loudness.

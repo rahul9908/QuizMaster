@@ -13,8 +13,9 @@ LINES = {p: {"off_topic": f"{p} nudge", "unavailable": f"{p} away", "limit": f"{
 def setup(c, fake_ai, finish=True):
     calls = []
 
-    def chat_reply(quiz_id, persona, path, source_type, message, question=None):
+    def chat_reply(quiz_id, persona, path, source_type, message, question=None, results=None):
         calls.append({"persona": persona, "message": message, "question": question})
+        calls[-1]["results"] = results
         if "france" in message.lower():
             return {"reply": "Not in this document.", "kind": "off_topic", "sources": []}
         return {"reply": f"Answer to {message}", "kind": "answer", "sources": [{"type": "lines", "start": 1, "end": 2}]}
@@ -41,7 +42,8 @@ def test_chat_answers_and_counts_only_unpaid_nudges_free(make_client, fake_ai):
     url = f"/api/attempts/{a['attempt_id']}/chat"
     first = c.post(url, json={"message": "What do ribosomes do?"}, headers=h).json()
     assert first["kind"] == "answer" and first["remaining"] == 1 and first["reply_id"] >= 1
-    assert calls[-1] == {"persona": "quizbeard", "message": "What do ribosomes do?", "question": None}
+    assert {k: calls[-1][k] for k in ("persona", "message", "question")} == {
+        "persona": "quizbeard", "message": "What do ribosomes do?", "question": None}
     nudge = c.post(url, json={"message": "Capital of France?"}, headers=h).json()
     assert nudge["kind"] == "off_topic" and nudge["remaining"] == 1  # a nudge costs nothing and doesn't count
     q = c.get(f"/api/attempts/{a['attempt_id']}", headers=h).json()["questions"][0]
@@ -164,3 +166,25 @@ def test_pending_row_cannot_be_spoken(make_client, fake_ai, tmp_path):
     db.commit()
     r = c.post(f"/api/attempts/{a['attempt_id']}/speech", json={"reply_id": rid}, headers=h)
     assert r.status_code == 422 and spoken == []
+
+
+def test_chat_gets_the_attempts_own_results(client, fake_ai):
+    a = start(client, ready_quiz(client), "results_tester").json()
+    h = {"X-Attempt-Token": a["attempt_token"]}
+    qs = client.get(f"/api/attempts/{a['attempt_id']}", headers=h).json()["questions"]
+    seen = []
+    fake_ai.CHAT_LINES = LINES
+    fake_ai.chat_reply = lambda *args, results=None, **kw: seen.append(results) or {
+        "reply": "ok", "kind": "answer", "sources": []}
+    # fake quiz: question i (0-based) has correct_index i % 4; answer #1 right, #2 wrong, leave the rest
+    for q, pick in ((qs[0], 0), (qs[1], 3)):
+        client.post(f"/api/attempts/{a['attempt_id']}/answers", headers=h,
+                    json={"question_id": q["id"], "selected_index": pick})
+    client.post(f"/api/attempts/{a['attempt_id']}/finish", headers=h)
+    assert post(client, a, h, "Where did I go wrong?").status_code == 200
+    r = seen[0]
+    assert [x["number"] for x in r] == [1, 2, 3, 4, 5]
+    assert r[0]["is_correct"] and r[0]["chosen"] == r[0]["correct"] == "opt00"
+    assert not r[1]["is_correct"] and r[1]["chosen"] == "opt13" and r[1]["correct"] == "opt11"
+    assert r[2]["chosen"] is None and r[2]["is_correct"] is False
+    assert r[1]["quote"] == "SECRET_QUOTE_1" and r[1]["location"] == {"type": "lines", "start": 1, "end": 2}
