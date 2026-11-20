@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, errorText, getEditKey, ownedQuizKeys } from './api.js';
 import { CopyLink } from './Library.jsx';
+import Ico from './icons.jsx';
 
 const SEEN_KEY = 'qm_notif_seen';
 const seenId = () => Number(localStorage.getItem(SEEN_KEY)) || 0;
@@ -80,7 +81,7 @@ export default function Bell({ viewKey, onEdit, onBoard }) {
   return (
     <span className="bell" ref={box}>
       <button type="button" ref={btn} aria-expanded={open} aria-haspopup="true" onClick={() => setOpen(!open)}>
-        Notifications{unread > 0 && <span className="badge" aria-label={`${unread} unread`}> {unread}</span>}
+        <Ico n="bell" />Notifications{unread > 0 && <span className="badge" aria-label={`${unread} unread`}> {unread}</span>}
       </button>
       {open && (
         <div className="panel" role="region" aria-label="Notifications">

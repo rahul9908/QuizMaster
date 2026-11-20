@@ -102,7 +102,7 @@ export default function Play({ attemptId, onFinished, onLeave }) {
   const a = q.answer;
 
   return (
-    <section>
+    <section className="play">
       <div className="card">
         <h2>{att.quizmaster.name}</h2>
         <p className="meta">Playing as {att.display_name}</p>
@@ -112,6 +112,7 @@ export default function Play({ attemptId, onFinished, onLeave }) {
       </div>
 
       <form className="card" onSubmit={(e) => answer(e, q)}>
+        <div className="progress" aria-hidden="true"><div style={{ width: `${(q.number / total) * 100}%` }} /></div>
         <p className="meta">
           Question {q.number} of {total} - answered {answered}/{total} - source: {locationText(q.source_location)}
         </p>

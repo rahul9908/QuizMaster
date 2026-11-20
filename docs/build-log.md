@@ -231,3 +231,10 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Decisions: unknown paths now parse to a 'notfound' view (previously fell back to the library). Footer sums providers in /costs (the endpoint is per provider). Existing code already had busy/disabled states and labels on every request and input, so only the wording of empty states and the Err live region changed. No new dependencies.
 - Verified: npm run build, docker compose up --build frontend; Edge + playwright-core at 1100px and 375px on library, leaderboard, history, both not-found views: no horizontal scroll, no external requests, only console error is the expected 404 for the missing quiz. Used existing player alice_t; created no data.
 - Not done: play screen screenshot (needs an attempt token, which would mean creating an attempt). AI mistakes: none found.
+
+## 2026-11-20T09:23:48Z - frontend visual redesign (frontend-agent)
+- Task: glass-panel study-app look; sidebar (desktop) / bottom tab bar (<720px); light + dark palettes; no behaviour changes.
+- Changes: src/styles.css rewritten; new src/icons.jsx (inline SVG); App.jsx shell markup (aside/nav/content), Bell.jsx icon, Play.jsx progress bar + .play class, Edit.jsx stats table wrapped in .scroll. Labels, aria, handlers untouched.
+- Decisions: single solid-fallback via @supports for backdrop-filter; nested cards not blurred (perf); system font stack only; "Playing as" name hidden on mobile tab bar to fit.
+- Verified with playwright-core + Edge: library, quiz, leaderboard, edit at 1280/375, light/dark: no console errors, no horizontal scroll. Play/results not screenshotted (would create attempts).
+- AI mistake caught: first pass left a speech-bubble tail at opacity 0 (dead CSS) and a pill radius on multi-line failed chips; both fixed after screenshots. Edit number input was unstyled in dark mode; fixed.

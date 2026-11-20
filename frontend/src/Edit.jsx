@@ -281,7 +281,7 @@ function Stats({ stats: s }) {
       <p>
         Cost: ${s.cost.total_usd.toFixed(4)} (make ${s.cost.make_usd.toFixed(4)}, edit ${s.cost.edit_usd.toFixed(4)})
       </p>
-      <table>
+      <div className="scroll"><table>
         <thead><tr><th>#</th><th>Question</th><th>Answered</th><th>Correct</th><th>Hints</th></tr></thead>
         <tbody>
           {s.questions.map((x) => (
@@ -299,7 +299,7 @@ function Stats({ stats: s }) {
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     </div>
   );
 }

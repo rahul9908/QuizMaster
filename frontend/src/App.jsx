@@ -5,6 +5,7 @@ import Play from './Play.jsx';
 import Edit from './Edit.jsx';
 import Bell from './Bell.jsx';
 import { QuizPage } from './Library.jsx';
+import Ico from './icons.jsx';
 
 const USER_KEY = 'qm_username';
 const CURRENT_KEY = 'qm_current_attempt';
@@ -110,27 +111,31 @@ export default function App() {
       onEdit={(quizId) => setView({ name: 'edit', quizId })} onBoard={(quizId) => setView({ name: 'leaderboard', quizId })} />;
 
   return (
-    <>
-      <header>
-        <h1>The Quizmaster</h1>
+    <div className="shell">
+      <aside className="side">
+        <div className="brand"><Ico n="mark" size={30} /><span>The Quizmaster</span></div>
         {user && (
           <nav aria-label="Main">
-            <button type="button" onClick={() => go('library')} aria-current={view.name === 'library' ? 'page' : undefined}>Library</button>
-            <button type="button" onClick={() => go('leaderboard')} aria-current={view.name === 'leaderboard' ? 'page' : undefined}>Leaderboard</button>
-            <button type="button" onClick={() => go('me')} aria-current={view.name === 'me' ? 'page' : undefined}>My history</button>
-            <Bell viewKey={view.name} onEdit={(quizId) => setView({ name: 'edit', quizId })} onBoard={(quizId) => setView({ name: 'leaderboard', quizId })} />
-            <span className="who">
-              Playing as <strong>{user}</strong>{' '}
-              <button type="button" className="link" onClick={logout}>Switch user</button>
-            </span>
+            <button type="button" onClick={() => go('library')} aria-current={view.name === 'library' ? 'page' : undefined}><Ico n="library" />Library</button>
+            <button type="button" onClick={() => go('leaderboard')} aria-current={view.name === 'leaderboard' ? 'page' : undefined}><Ico n="board" />Leaderboard</button>
+            <button type="button" onClick={() => go('me')} aria-current={view.name === 'me' ? 'page' : undefined}><Ico n="history" />My history</button>
+            <div className="side-foot">
+              <Bell viewKey={view.name} onEdit={(quizId) => setView({ name: 'edit', quizId })} onBoard={(quizId) => setView({ name: 'leaderboard', quizId })} />
+              <span className="who">
+                <span className="whoname">Playing as <strong>{user}</strong>{' '}</span>
+                <button type="button" className="link" onClick={logout}><Ico n="user" />Switch user</button>
+              </span>
+            </div>
           </nav>
         )}
-      </header>
-      {health?.ai_mode === 'stub' && <p className="notice">Demo mode (no AI key): questions are generated without AI.</p>}
-      {healthErr && <p className="error" role="alert">Server health check failed: {errorText(healthErr)}</p>}
-      <main>{body}</main>
-      <Footer />
-    </>
+      </aside>
+      <div className="content">
+        {health?.ai_mode === 'stub' && <p className="notice">Demo mode (no AI key): questions are generated without AI.</p>}
+        {healthErr && <p className="error" role="alert">Server health check failed: {errorText(healthErr)}</p>}
+        <main>{body}</main>
+        <Footer />
+      </div>
+    </div>
   );
 }
 
