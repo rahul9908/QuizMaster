@@ -349,7 +349,7 @@ class QuizKey(BaseModel):
 
 class NotificationsIn(BaseModel):
     quizzes: list[QuizKey] = Field(max_length=50)
-    since_id: Optional[StrictInt] = Field(default=None, ge=0)
+    since_id: Optional[StrictInt] = Field(default=None, ge=0, le=2**62)
 
 
 class NotificationOut(BaseModel):

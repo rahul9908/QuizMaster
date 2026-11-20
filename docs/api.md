@@ -84,7 +84,7 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 | `GENERATION_QUEUE_MAX` | `10` | Waiting uploads beyond that; more → 429 `GENERATION_QUEUE_FULL` |
 | `HINTS_PER_QUIZ` | `3` | Default hints per attempt for new quizzes (owner can change per quiz, 0..5) |
 | `RETRY_REQUEST_RATE_LIMIT` | `20/hour` | `POST .../retry-requests` per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "retry_requests"` |
-| `NOTIFICATIONS_RATE_LIMIT` | `240/hour` | `POST /api/notifications/query` per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "notifications"` |
+| `NOTIFICATIONS_RATE_LIMIT` | `1200/hour` | `POST /api/notifications/query` per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "notifications"` |
 | `REGENERATIONS_PER_IP` | `10/hour` | Owner regenerations per client IP across all quizzes; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations_ip"` |
 | `REGENERATIONS_PER_QUIZ` | `10/hour` | Owner regenerations (whole + single question) per quiz; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations"`. Budget guard also applies (503 `BUDGET_EXHAUSTED`) |
 | `OPENROUTER_BUDGET_USD` | `1.00` | Local spend cap for OpenRouter (owned by ai-agent) |

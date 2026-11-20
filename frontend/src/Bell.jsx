@@ -42,8 +42,11 @@ export default function Bell({ viewKey, onEdit, onBoard }) {
       }
     }
     poll();
-    const t = setInterval(poll, 15000);
-    return () => { stop = true; clearInterval(t); };
+    // 30 s, and only while the tab is visible, so several tabs on one IP stay well under the rate limit.
+    const t = setInterval(() => { if (!document.hidden) poll(); }, 30000);
+    const onVis = () => { if (!document.hidden) poll(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { stop = true; clearInterval(t); document.removeEventListener('visibilitychange', onVis); };
   }, [viewKey]);
 
   // Panel open = everything currently listed counts as seen.
