@@ -93,6 +93,7 @@ export function errorText(err) {
       return `Too many requests${d.limit ? ` (${d.limit})` : ''}. Try again in ${retryText(err.retryAfter)}.`;
     case 'GENERATION_QUEUE_FULL': return `Too many quizzes are being generated right now. Try again in ${retryText(err.retryAfter)}.`;
     case 'INTERNAL_ERROR': return 'The server hit an unexpected error. Please try again.';
+    case 'REQUEST_TIMEOUT': return 'The upload took too long to arrive and was cancelled. Check your connection and try again.';
     case 'AI_UNAVAILABLE': return 'The AI quizmaster is unavailable right now. Please try again later.';
     case 'BUDGET_EXHAUSTED': return 'The AI budget has been reached, so no new AI work can be done.';
     default: return err.message || `Request failed (HTTP ${err.status}).`;

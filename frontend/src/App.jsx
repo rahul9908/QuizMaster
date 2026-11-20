@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, errorText, findAttempt } from './api.js';
+import { api, errorText, getToken } from './api.js';
 import Library from './Library.jsx';
 import Play from './Play.jsx';
 
@@ -206,10 +206,13 @@ function History({ user, onPlay }) {
               </thead>
               <tbody>
                 {data.attempts.map((a) => {
-                  const local = findAttempt(user, a.quiz_id);
+                  const local = getToken(a.attempt_id) ? a.attempt_id : null;
                   return (
-                    <tr key={a.quiz_id}>
-                      <td>{a.quiz_title}</td>
+                    <tr key={a.attempt_id}>
+                      <td>
+                        {a.quiz_title}
+                        {a.counts_for_leaderboard === false && <small> (doesn't count — your own upload)</small>}
+                      </td>
                       <td>{a.correct} / {a.total}</td>
                       <td>{a.hints_used}</td>
                       <td>{a.finished ? 'Finished' : 'In progress'}</td>
