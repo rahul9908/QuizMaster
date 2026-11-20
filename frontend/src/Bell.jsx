@@ -50,6 +50,7 @@ const FAIL = {
   ai_unavailable: 'AI unavailable', too_few_questions: 'too few good questions', interrupted: 'interrupted',
   internal_error: 'server error', budget_exhausted: 'AI budget used up', scanned: 'scanned PDF (no text)',
   encrypted: 'password-protected PDF', corrupt: 'file is damaged', empty: 'no readable text', too_many_pages: 'too many pages',
+  too_short: 'too little text', duplicate: 'already in the library',
 };
 const who = (n) => n.data?.display_name || n.data?.username || n.username;
 function text(r) {

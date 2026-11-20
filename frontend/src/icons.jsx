@@ -23,6 +23,18 @@ const P = {
   mute: <path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4zM16 9.5l5 5M21 9.5l-5 5" />,
   help: <><circle cx="12" cy="12" r="9" /><path d="M9.7 9.5a2.4 2.4 0 1 1 3.4 2.2c-.6.3-1.1.8-1.1 1.6M12 16.6v.1" /></>,
 };
+// The app's mark: a question mark wearing a crown (quiz + master).
+export function BrandMark({ size = 32 }) {
+  return (
+    <svg className="brand-mark" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+      <rect width="32" height="32" rx="8" fill="#3E6AE1" />
+      <path d="M10.5 11.6 9.4 6.4l3.6 2.7L16 4.8l3 4.3 3.6-2.7-1.1 5.2z" fill="#F5B932" stroke="#F5B932" strokeWidth="0.8" strokeLinejoin="round" />
+      <path d="M12.3 16.4a3.7 3.7 0 1 1 5.5 3.2c-1.1.6-1.8 1.3-1.8 2.5v.6" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="16" cy="26.4" r="1.55" fill="#fff" />
+    </svg>
+  );
+}
+
 export default function Ico({ n, size = 20 }) {
   return (
     <svg className="ico" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"

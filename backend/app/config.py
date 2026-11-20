@@ -30,6 +30,10 @@ class Settings:
     retry_request_rate: tuple[int, int] = (20, 3600)
     notifications_rate: tuple[int, int] = (1200, 3600)
     speech_rate: tuple[int, int] = (300, 3600)
+    upload_daily_rate: tuple[int, int] = (15, 86400)   # uploads, retries and whole-quiz regenerations, per IP
+    regen_ip_daily_rate: tuple[int, int] = (30, 86400)  # all regenerations, per IP
+    ai_jobs_rate: tuple[int, int] = (30, 3600)          # every AI generation job, all IPs together
+    generations_per_ip: int = 2                         # quizzes one IP may have generating or waiting
 
     @property
     def upload_max_bytes(self) -> int:
@@ -57,6 +61,10 @@ def load_settings() -> Settings:
         retry_request_rate=parse_rate(env("RETRY_REQUEST_RATE_LIMIT", "20/hour")),
         notifications_rate=parse_rate(env("NOTIFICATIONS_RATE_LIMIT", "1200/hour")),
         speech_rate=parse_rate(env("SPEECH_RATE_LIMIT", "300/hour")),
+        upload_daily_rate=parse_rate(env("UPLOAD_DAILY_LIMIT", "15/day")),
+        regen_ip_daily_rate=parse_rate(env("REGENERATIONS_PER_IP_DAILY", "30/day")),
+        ai_jobs_rate=parse_rate(env("AI_JOBS_GLOBAL_LIMIT", "30/hour")),
+        generations_per_ip=max(1, int(env("GENERATIONS_PER_IP", "2"))),
         upload_timeout_s=float(env("UPLOAD_TIMEOUT_S", "60")),
         trusted_proxies=tuple(p.strip() for p in env("TRUSTED_PROXIES", "").split(",") if p.strip()),
     )

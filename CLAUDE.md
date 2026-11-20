@@ -35,7 +35,7 @@ Not configured yet; the user adds them to `.env` later. Everything must work in 
 - v2 (user-approved direction, contract pending review):
   - Unlimited attempts per player per quiz. The per-IP attempt limit is removed. Each attempt shows as `name`, `name (2)`, `name (3)`…
   - The uploader gets a secret edit key on upload. With it they can regenerate the whole quiz, regenerate one question, or hand-edit a question (the source quote must exist in the document). Only manual; never automatic. Budget guard plus a rate limit apply.
-  - Edits never delete scores. Only a re-upload (a new quiz) starts a fresh per-quiz leaderboard.
+  - Edits never delete scores. A different document makes a new quiz with a fresh per-quiz leaderboard; the same document is refused as a duplicate (see spend protections).
   - The uploader gets a stats panel: attempts, average score, hardest questions, hint use, cost.
 - Superseded: "only the first attempt counts" and "max 2 attempts per IP per quiz".
 - The uploader is detected by edit key only (the browser holding it). Their attempts are shown but never ranked. Changed from the IP rule after security review 2: on one machine everyone shares an IP.
@@ -43,3 +43,4 @@ Not configured yet; the user adds them to `.env` later. Everything must work in 
 - Voice (xAI) is built: each quizmaster is an animated illustrated character (original SVG) with moods (idle, thinking, happy, excited, sad, proud, disappointed) and an xAI voice for its intro, reactions and verdict only (not questions). Lines are cached and budget-guarded (XAI_BUDGET_USD). While xAI is off (no key, budget 0) or when it fails, the browser's built-in speech is a free stand-in; adding the key switches to xAI with no code change.
 - The player picks the quizmaster when starting an attempt: The Archivist, Captain Quizbeard, or Professor Deadpan (default). The persona changes the intro, reactions and verdict only. Questions, options and hints are the same for everyone.
 - API contract: `docs/api.md` (approved v1).
+- Spend protections (user-approved, before the xAI key): no duplicate documents (identical file refused at upload with a link to the quiz, and Regenerate for its owner; a renamed or re-saved copy with the same text fails as `duplicate` before any AI call); whole-quiz regeneration and retries share the per-IP upload limits; daily per-IP caps; a global hourly cap on AI jobs; max 2 jobs per IP in the queue; at most 25% of each budget per UTC day (AI_DAILY_BUDGET_SHARE); voice only with the attempt's token and the server picks the tone; too little text refused before any AI call.

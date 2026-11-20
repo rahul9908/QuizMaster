@@ -53,6 +53,7 @@ def env(tmp_path, monkeypatch):
     for k in ("OPENROUTER_API_KEY", "AI_MODE", "OPENROUTER_MODEL", "OPENROUTER_BUDGET_USD", "MAX_PDF_PAGES"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("AI_RETRY_BACKOFF_S", "0")
+    monkeypatch.setenv("AI_DAILY_BUDGET_SHARE", "1")  # daily cap off unless a test turns it on
     llm._price_cache.clear()
     # Any accidental real network call fails loudly.
     monkeypatch.setattr(llm, "TRANSPORT", httpx.MockTransport(lambda r: pytest.fail(f"unexpected HTTP {r.url}")))

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, findAttempt, getEditKey, regenErrorText, saveAttempt, saveEditKey } from './api.js';
 import { Err, NotFound } from './App.jsx';
 import Ico from './icons.jsx';
+import { Character } from './Quizmaster.jsx';
 import { Btn, Menu, Owner, Skel, Tip, Working, toast } from './ui.jsx';
 
 export default function Library({ user, health, onPlay, onEdit, onBoard }) {
@@ -42,12 +43,18 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
     return () => clearTimeout(t);
   }, [fresh]);
 
-  const shown = (quizzes || []).filter((q) =>
-    filter === 'all' ? true : filter === 'mine' ? !!getEditKey(q.id) : !getEditKey(q.id));
+  // A copy refused as a duplicate only matters to whoever uploaded it.
+  const shown = (quizzes || []).filter((q) => (q.failure_code !== 'duplicate' || getEditKey(q.id)) &&
+    (filter === 'all' ? true : filter === 'mine' ? !!getEditKey(q.id) : !getEditKey(q.id)));
+  function showQuiz(id) {
+    if (!(quizzes || []).some((q) => q.id === id)) return window.location.assign('/quiz/' + id);
+    pickFilter('all');
+    setFresh(id);
+  }
 
   return (
     <>
-      <Upload user={user} onUploaded={async (id) => { await load(); setFresh(id); }} health={health} />
+      <Upload user={user} onUploaded={async (id) => { await load(); setFresh(id); }} health={health} onShow={showQuiz} onEdit={onEdit} />
       <HowItWorks />
       <section>
         <div className="headrow">
@@ -73,7 +80,7 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
                 {q.owner_username ? <>by <strong>{getEditKey(q.id) ? 'you' : q.owner_username}</strong> - </> : null}{q.source_filename} - {new Date(q.created_at).toLocaleDateString()}
               </p>
               {q.status === 'processing' && <><p className="status" title="The quizmaster is writing questions">Processing</p><Working text="AI is writing your quiz…" /></>}
-              {q.status === 'failed' && <Failed quiz={q} user={user} onRetried={load} />}
+              {q.status === 'failed' && <Failed quiz={q} user={user} onRetried={load} onShow={showQuiz} />}
               {q.status === 'ready' && (
                 <>
                   <p className="status ready">Ready</p>
@@ -125,7 +132,8 @@ function HowItWorks() {
 }
 
 // Failed quiz: reason plus retry (owner, retryable), "upload a different file", or owner-only hint.
-function Failed({ quiz, user, onRetried }) {
+// A copy of a document already in the library links to that quiz instead.
+function Failed({ quiz, user, onRetried, onShow }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [asked, setAsked] = useState(null); // null | 'sent' | 'already'
@@ -169,6 +177,14 @@ function Failed({ quiz, user, onRetried }) {
       setBusy(false);
     }
   }
+  if (quiz.failure_code === 'duplicate' && quiz.duplicate_of) {
+    return (
+      <>
+        <p className="notice">Already in the library. No new quiz was made.</p>
+        <p><Btn variant="primary" icon="next" onClick={() => onShow(quiz.duplicate_of)}>Show it</Btn></p>
+      </>
+    );
+  }
   return (
     <>
       <p className="status failed" title="This quiz cannot be played">Failed</p>
@@ -201,18 +217,20 @@ function PlayButton({ quiz, user, onPlay, onStart }) {
 const MAX_BYTES = 10 * 1024 * 1024;
 const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
-function Upload({ user, onUploaded, health }) {
+function Upload({ user, onUploaded, health, onShow, onEdit }) {
   const input = useRef(null);
   const [file, setFile] = useState(null);
   const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [bad, setBad] = useState(null); // client-side validation message
+  const [dup, setDup] = useState(null); // { quiz_id, title, status } of the quiz that already has this document
 
   // Browser-side check only saves a round trip; the server still validates.
   function choose(f) {
     setErr(null);
     setBad(null);
+    setDup(null);
     setFile(null);
     if (!f) return;
     if (!/\.(pdf|txt)$/i.test(f.name)) return setBad('Only PDF or TXT files.');
@@ -229,6 +247,7 @@ function Upload({ user, onUploaded, health }) {
     if (user) form.append('username', user);
     setBusy(true);
     setErr(null);
+    setDup(null);
     try {
       const r = await api('/quizzes', { method: 'POST', form });
       saveEditKey(r.id, r.edit_key);
@@ -237,11 +256,18 @@ function Upload({ user, onUploaded, health }) {
       input.current.value = '';
       onUploaded(r.id);
     } catch (e2) {
-      setErr(e2);
+      if (e2.code === 'DUPLICATE_DOCUMENT' && e2.details?.quiz_id) {
+        setDup(e2.details);
+        setFile(null);
+        input.current.value = '';
+      } else {
+        setErr(e2);
+      }
     } finally {
       setBusy(false);
     }
   }
+  const dupMine = dup && getEditKey(dup.quiz_id) && dup.status === 'ready';
 
   return (
     <form onSubmit={submit} className={'card upload' + (busy ? ' ai-working' : '')}>
@@ -262,6 +288,18 @@ function Upload({ user, onUploaded, health }) {
         <Btn type="submit" variant="primary" icon="upload" disabled={busy || !file} title={!file ? 'Choose a file first' : undefined}>{busy ? 'Uploading...' : 'Upload'}</Btn>
       </p>
       {busy && <Working text="Uploading…" />}
+      {dup && (
+        <div className="dup" role="status">
+          <p>
+            <strong>{dupMine ? 'You already uploaded this document.' : 'This document is already in the library.'}</strong>{' '}
+            “{dup.title}”{dupMine ? '. Regenerate it for new questions.' : '.'}
+          </p>
+          <p className="actions">
+            {dupMine && <Btn variant="primary" icon="retry" onClick={() => onEdit(dup.quiz_id)}>Regenerate</Btn>}
+            <Btn icon="next" onClick={() => onShow(dup.quiz_id)}>Show it</Btn>
+          </p>
+        </div>
+      )}
       <Err error={err} />
     </form>
   );
@@ -319,7 +357,8 @@ export function QuizPage({ quizId, user, onPlay, onLibrary }) {
           </p>
           {quiz.status === 'processing' && <><p className="status" title="This page updates by itself">Processing</p><Working text="AI is writing your quiz…" /></>}
           {quiz.regenerating && <Working text="AI is regenerating…" />}
-          {quiz.status === 'failed' && <Failed quiz={quiz} user={user} onRetried={() => setReload((n) => n + 1)} />}
+          {quiz.status === 'failed' && <Failed quiz={quiz} user={user} onRetried={() => setReload((n) => n + 1)}
+            onShow={(id) => window.location.assign('/quiz/' + id)} />}
           {quiz.status === 'ready' && <Start quiz={quiz} user={user} onPlay={onPlay} />}
         </>
       )}
@@ -374,8 +413,9 @@ function Start({ quiz, user, onPlay, onCancel }) {
         <fieldset>
           <legend>Quizmaster</legend>
           {qms.map((m) => (
-            <label key={m.id} className="choice">
+            <label key={m.id} className="choice qm-choice">
               <input type="radio" name={`qm-${quiz.id}`} value={m.id} checked={choice === m.id} onChange={() => setChoice(m.id)} />
+              <Character persona={m.id} mood={choice === m.id ? 'happy' : 'idle'} size={52} />
               <span>
                 <strong>{m.name}</strong> <small>{m.tagline}</small>
               </span>

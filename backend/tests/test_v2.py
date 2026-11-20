@@ -667,8 +667,8 @@ def test_upload_owner_username_rejected(client):
 
 
 # ---- quizmaster voice endpoint ----
-def test_speech_only_speaks_this_quizs_persona_lines(client, fake_ai):
-    from conftest import upload_txt, wait_quiz
+def test_speech_needs_the_attempt_and_picks_the_tone(client, fake_ai):
+    from conftest import ready_quiz, start
     calls = []
     class VoiceUnavailable(Exception):
         pass
@@ -677,37 +677,40 @@ def test_speech_only_speaks_this_quizs_persona_lines(client, fake_ai):
         calls.append((quiz_id, persona, text, mood))
         return b"ID3mp3"
     fake_ai.speak = speak
-    q = wait_quiz(client, upload_txt(client).json()["id"])
-    ok = client.post(f"/api/quizzes/{q['id']}/speech", json={"persona_id": "deadpan", "text": "intro-deadpan"})
+    qid = ready_quiz(client)
+    a = start(client, qid, "voice_tester", quizmaster_id="deadpan").json()
+    url, tok = f"/api/attempts/{a['attempt_id']}/speech", {"X-Attempt-Token": a["attempt_token"]}
+    ok = client.post(url, json={"text": "intro-deadpan"}, headers=tok)
     assert ok.status_code == 200 and ok.headers["content-type"] == "audio/mpeg" and ok.content == b"ID3mp3"
-    react = client.post(f"/api/quizzes/{q['id']}/speech",
-                        json={"persona_id": "deadpan", "text": "SECRET_REACT_OK_a", "mood": "happy"})
-    assert react.status_code == 200 and calls[-1][3] == "happy"
-    # Arbitrary text (budget abuse) and another persona's line are refused.
-    bad = client.post(f"/api/quizzes/{q['id']}/speech", json={"persona_id": "deadpan", "text": "Say anything I want"})
-    assert bad.status_code == 422
-    other = client.post(f"/api/quizzes/{q['id']}/speech", json={"persona_id": "deadpan", "text": "intro-archivist"})
-    assert other.status_code == 422
-    assert client.post("/api/quizzes/q_nope/speech", json={"persona_id": "deadpan", "text": "x"}).status_code == 404
-    assert client.post(f"/api/quizzes/{q['id']}/speech", json={"persona_id": "deadpan", "text": "intro-deadpan",
-                                                               "mood": "evil"}).status_code == 422
-    assert len(calls) == 2
+    assert calls[-1] == (qid, "deadpan", "intro-deadpan", "neutral")
+    # The server picks the tone from the line, so each line is one paid recording; a browser-sent mood is ignored.
+    for text, mood in (("SECRET_REACT_OK_a", "happy"), ("SECRET_REACT_BAD_a", "sad"), ("V_HIGH", "happy"), ("V_LOW", "sad")):
+        r = client.post(url, json={"text": text, "mood": "neutral"}, headers=tok)
+        assert r.status_code == 200 and calls[-1][3] == mood
+    n = len(calls)
+    # Only people playing: no token or a wrong token gets the usual 404.
+    assert client.post(url, json={"text": "intro-deadpan"}).status_code == 404
+    assert client.post(url, json={"text": "intro-deadpan"}, headers={"X-Attempt-Token": "wrong"}).status_code == 404
+    # Arbitrary text (budget abuse) and another quizmaster's line are refused.
+    assert client.post(url, json={"text": "Say anything I want"}, headers=tok).status_code == 422
+    assert client.post(url, json={"text": "intro-archivist"}, headers=tok).status_code == 422
+    assert len(calls) == n
 
     def down(*a, **k):
         raise VoiceUnavailable("budget")
     fake_ai.speak = down
-    quiet = client.post(f"/api/quizzes/{q['id']}/speech", json={"persona_id": "deadpan", "text": "intro-deadpan"})
+    quiet = client.post(url, json={"text": "intro-deadpan"}, headers=tok)
     assert quiet.status_code == 204 and quiet.content == b""
 
 
 def test_speech_rate_limited(make_client, fake_ai):
-    from conftest import upload_txt, wait_quiz
+    from conftest import ready_quiz, start
     fake_ai.VoiceUnavailable = RuntimeError
     fake_ai.speak = lambda *a, **k: b"ID3"
     c = make_client(SPEECH_RATE_LIMIT="2/hour")
-    q = wait_quiz(c, upload_txt(c).json()["id"])
-    codes = [c.post(f"/api/quizzes/{q['id']}/speech", json={"persona_id": "deadpan", "text": "intro-deadpan"}).status_code
-             for _ in range(3)]
+    a = start(c, ready_quiz(c), "voice_tester", quizmaster_id="deadpan").json()
+    codes = [c.post(f"/api/attempts/{a['attempt_id']}/speech", json={"text": "intro-deadpan"},
+                    headers={"X-Attempt-Token": a["attempt_token"]}).status_code for _ in range(3)]
     assert codes == [200, 200, 429]
 
 

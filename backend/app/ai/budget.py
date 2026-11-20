@@ -76,6 +76,16 @@ def safety_margin() -> float:
     return float(os.environ.get("AI_BUDGET_SAFETY_USD", "0.01"))
 
 
+def daily_share() -> float:
+    """Share of each provider's budget that may be spent per UTC day (AI_DAILY_BUDGET_SHARE), so one
+    bad day can't drain everything. 1 (or anything outside 0..1) = no daily cap."""
+    try:
+        share = float(os.environ.get("AI_DAILY_BUDGET_SHARE", "0.25"))
+    except ValueError:
+        return 1.0
+    return share if 0 < share < 1 else 1.0
+
+
 def _state(c: sqlite3.Connection, provider: str) -> dict:
     spent = c.execute("SELECT COALESCE(SUM(cost_usd),0) FROM ai_calls WHERE provider=?", (provider,)).fetchone()[0]
     reserved = c.execute("SELECT COALESCE(SUM(amount_usd),0) FROM ai_reservations WHERE provider=?",
@@ -88,9 +98,26 @@ def _state(c: sqlite3.Connection, provider: str) -> dict:
     if row and row[0] is not None:
         reported = row[0]
         remaining = min(remaining, reported - (spent - row[1]) - reserved)
+    midnight = datetime.now(timezone.utc).strftime("%Y-%m-%dT00:00:00Z")
+    today = c.execute("SELECT COALESCE(SUM(cost_usd),0) FROM ai_calls WHERE provider=? AND created_at>=?",
+                      (provider, midnight)).fetchone()[0]
+    scope, daily = "total", None
+    if daily_share() < 1:
+        daily = budget * daily_share()
+        if daily - today - reserved < remaining:
+            remaining, scope = daily - today - reserved, "daily"
     # round away float dust (0.1 * 10 != 1.0) so the guard doesn't refuse an exactly-fitting call
     return {"spent": spent, "reserved": reserved, "budget": budget, "reported": reported,
-            "remaining": round(remaining, 9)}
+            "remaining": round(remaining, 9), "scope": scope, "daily_limit": daily, "spent_today": today}
+
+
+def scope(provider: str) -> str:
+    """'daily' when today's cap, not the total budget, is what limits this provider now."""
+    c = _conn()
+    try:
+        return _state(c, provider)["scope"]
+    finally:
+        c.close()
 
 
 def reserve(provider: str, quiz_id: str | None, phase: str, model: str, amount: float) -> int:
@@ -205,6 +232,8 @@ def costs_summary(mode: str, worst_case: dict) -> dict:
                 "budget_usd": st["budget"],
                 "provider_reported_remaining_usd": None if st["reported"] is None else round(st["reported"], 6),
                 "remaining_usd": round(max(st["remaining"], 0.0), 6),
+                "daily_limit_usd": None if st["daily_limit"] is None else round(st["daily_limit"], 6),
+                "spent_today_usd": round(st["spent_today"], 6),
                 "blocked": worst_case.get(p, 0.0) + safety_margin() > st["remaining"],
             })
         made = c.execute("SELECT COUNT(*) FROM ai_quizzes WHERE status='ready'").fetchone()[0]

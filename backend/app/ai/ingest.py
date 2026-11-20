@@ -1,5 +1,6 @@
 """Document ingestion: PDF pages / TXT lines, quote location, evenly spread sampling."""
 import os
+import re
 import unicodedata
 from bisect import bisect_right
 from dataclasses import dataclass, field
@@ -59,6 +60,15 @@ class Doc:
         if self.source_type == "pdf":
             return q, {"type": "page", "page": a}
         return q, {"type": "lines", "start": a, "end": b}
+
+
+def require_enough_text(doc: Doc) -> None:
+    """Refuse a document too thin for a quiz before paying for an AI call: fewer than MIN_DOC_CHARS
+    characters, or fewer than MIN_DOC_WORDS different words (catches one line pasted many times)."""
+    min_chars = int(os.environ.get("MIN_DOC_CHARS", "300"))
+    min_words = int(os.environ.get("MIN_DOC_WORDS", "50"))
+    if len(doc.text) < min_chars or len(set(re.findall(r"\w+", doc.text.lower()))) < min_words:
+        raise QuizGenerationError("too_short", "This document has too little text for a quiz.")
 
 
 def load(file_path: str, source_type: str) -> Doc:

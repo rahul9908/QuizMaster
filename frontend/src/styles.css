@@ -425,3 +425,10 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
 @media (prefers-reduced-motion: reduce) {
   .qm-char, .qm-char * { animation: none !important; transition: none !important; }
 }
+
+/* ---- quizmaster picker faces, duplicate-upload notice ---- */
+.qm-choice { padding-block: 6px; }
+.qm-choice .qm-char { flex: none; width: 52px; height: 52px; }
+.upload .dup { margin-top: var(--s3); padding: var(--s3) var(--s4); border: 1px solid var(--line); border-radius: 8px; background: var(--accent-soft); }
+.upload .dup p { margin: 0 0 var(--s2); }
+.upload .dup .actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0; }

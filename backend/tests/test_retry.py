@@ -97,7 +97,8 @@ def test_concurrent_retries_one_wins(make_client, fake_ai):
         codes = [f.result().status_code for f in
                  [ex.submit(client.post, f"/api/quizzes/{qid}/retry", headers=h) for _ in range(8)]]
     gate.set()
-    assert codes.count(202) == 1 and codes.count(409) == 7
+    # The losers see "already being retried" (409), or the per-IP in-progress cap (429) when they race the winner.
+    assert codes.count(202) == 1 and codes.count(409) + codes.count(429) == 7
     assert wait_quiz(client, qid)["status"] == "ready"
     assert len(calls) == 1
 

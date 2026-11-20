@@ -54,7 +54,9 @@ def test_stub_pdf_quiz_pages(write):
         assert q.source_quote in " ".join(pages[page - 1].split("\n"))
 
 
-def test_stub_too_few(write):
+def test_stub_too_few(write, monkeypatch):
+    monkeypatch.setenv("MIN_DOC_CHARS", "0")  # past the too-little-text gate, to reach the stub's own check
+    monkeypatch.setenv("MIN_DOC_WORDS", "0")
     with pytest.raises(QuizGenerationError) as e:
         ai.generate_quiz("q3", write("tiny.txt", "Just one short sentence here, nothing more to say."), "txt")
     assert e.value.failure_code == "too_few_questions"
@@ -264,3 +266,28 @@ def test_hint_and_question_giveaways():
     assert not hint_gives_away("Think about energy production.", o, 0)
     assert _overlap("Which part is the mitochondrial inner membrane?", o[0]) >= 0.6
     assert _overlap("Which organelle makes energy?", o[0]) < 0.6
+
+
+def test_too_little_text_refused_before_any_ai_call(write, live):
+    """A thin or repetitive document fails as too_short before the model is called ($0)."""
+    fake = live(FakeOpenRouter([]))
+    for name, text in (("tiny.txt", "Just one short sentence here, nothing more to say."),
+                       ("same.txt", "The cell is small and the cell is round. " * 40)):  # long, but few words
+        with pytest.raises(QuizGenerationError) as e:
+            ai.generate_quiz("T-" + name, write(name, text), "txt")
+        assert e.value.failure_code == "too_short"
+    assert fake.chat_requests == []
+
+
+def test_on_document_runs_before_any_ai_call(write, live):
+    """The worker's duplicate check runs after the text is read; raising there costs nothing."""
+    fake = live(FakeOpenRouter([]))
+    seen = []
+
+    def stop(doc):
+        seen.append(doc.text)
+        raise QuizGenerationError("duplicate", "copy")
+
+    with pytest.raises(QuizGenerationError):
+        ai.generate_quiz("OD", write("c.txt", " ".join(SENTENCES)), "txt", on_document=stop)
+    assert seen and "Mitochondria" in seen[0] and fake.chat_requests == []

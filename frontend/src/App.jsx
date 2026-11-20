@@ -5,7 +5,7 @@ import Play from './Play.jsx';
 import Edit from './Edit.jsx';
 import Bell from './Bell.jsx';
 import { QuizPage } from './Library.jsx';
-import Ico from './icons.jsx';
+import Ico, { BrandMark } from './icons.jsx';
 import { Btn, ScreenGlow, Skel, Tip, ToastHost } from './ui.jsx';
 import { QuizmasterStage, useVoice, verdictMood } from './Quizmaster.jsx';
 
@@ -116,7 +116,7 @@ export default function App() {
     <div className="shell">
       <ScreenGlow />
       <aside className="side">
-        <div className="brand"><Ico n="mark" size={30} /><span>The Quizmaster</span></div>
+        <div className="brand"><BrandMark size={34} /><span>The Quizmaster</span></div>
         {user && (
           <nav aria-label="Main">
             <button type="button" onClick={() => go('library')} aria-current={view.name === 'library' ? 'page' : undefined}><Ico n="library" />Library</button>
@@ -135,7 +135,6 @@ export default function App() {
         {health?.ai_mode === 'stub' && <p className="notice">Demo mode (no AI key)</p>}
         {healthErr && <p className="error" role="alert">Server check failed: {errorText(healthErr)}</p>}
         <main>{body}</main>
-        <Footer />
       </div>
       <ToastHost />
     </div>
@@ -149,20 +148,6 @@ export function NotFound({ title, onLibrary }) {
       <p className="meta">The link may be wrong, or the quiz was removed.</p>
       <Btn icon="back" onClick={onLibrary}>Library</Btn>
     </section>
-  );
-}
-
-function Footer() {
-  const [health, setHealth] = useState(null);
-  useEffect(() => {
-    api('/health').then(setHealth, () => {});
-  }, []);
-  return (
-    <footer className="site">
-      <p>
-        AI: {health ? (health.ai_mode === 'live' ? 'live' : 'demo (no AI key)') : 'unknown'}
-      </p>
-    </footer>
   );
 }
 
@@ -200,7 +185,7 @@ function Login({ onLogin, initialError }) {
 function Results({ result, go }) {
   const qm = result.quizmaster;
   const mood = verdictMood(result.correct, result.total);
-  const voice = useVoice(result.quiz_id, qm?.id);
+  const voice = useVoice(result.attempt_id, qm?.id);
   const said = useRef(false);
   useEffect(() => {
     if (said.current || !voice.available || !result.verdict) return;

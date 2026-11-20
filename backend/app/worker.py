@@ -3,10 +3,13 @@
 `ai` is the app.ai module (owned by ai-agent), or None if it can't be imported.
 Everything reads `worker.ai` at call time so tests can swap in a fake.
 """
+import hashlib
 import json
 import logging
 import secrets
+import sqlite3
 import threading
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
 from app import db
@@ -20,7 +23,7 @@ except Exception:  # missing or broken module: app still starts, health says stu
     ai = None
 
 FAILURE_CODES = {
-    "scanned", "encrypted", "corrupt", "empty", "too_many_pages",
+    "scanned", "encrypted", "corrupt", "empty", "too_short", "too_many_pages", "duplicate",
     "too_few_questions", "ai_unavailable", "budget_exhausted", "interrupted", "internal_error",
 }
 
@@ -28,55 +31,93 @@ FAILURE_CODES = {
 RETRYABLE = {"ai_unavailable", "too_few_questions", "interrupted", "internal_error", "budget_exhausted"}
 
 
+class DuplicateDocument(Exception):
+    """The extracted text matches another quiz's: stop before any AI call."""
+
+    def __init__(self, original_id: str | None):
+        super().__init__("duplicate document")
+        self.original_id = original_id
+
+
+def text_fingerprint(text: str) -> str:
+    return hashlib.sha256(" ".join(text.lower().split()).encode()).hexdigest()
+
+
 class Generator:
-    def __init__(self, db_path: str, max_concurrent: int, queue_max: int):
+    def __init__(self, db_path: str, max_concurrent: int, queue_max: int, per_ip: int = 2):
         self.db_path = db_path
         self.capacity = max_concurrent + queue_max
+        self.per_ip = per_ip
         self.pool = ThreadPoolExecutor(max_workers=max_concurrent, thread_name_prefix="gen")
         self.pending = 0  # running + queued
+        self.by_ip = defaultdict(int)  # running + queued, per client IP
         self.lock = threading.Lock()
 
-    def try_reserve(self) -> bool:
+    def reserve(self, ip: str | None = None) -> str | None:
+        """Take a queue slot. None = reserved; otherwise why not: 'full', or 'ip' when this IP
+        already has `per_ip` jobs generating or waiting (one client can't fill the queue)."""
         with self.lock:
             if self.pending >= self.capacity:
-                return False
+                return "full"
+            if ip and self.by_ip[ip] >= self.per_ip:
+                return "ip"
             self.pending += 1
-            return True
+            if ip:
+                self.by_ip[ip] += 1
+            return None
 
-    def release(self) -> None:
+    def try_reserve(self) -> bool:
+        return self.reserve() is None
+
+    def release(self, ip: str | None = None) -> None:
         with self.lock:
             self.pending -= 1
+            if ip:
+                self.by_ip[ip] -= 1
+                if self.by_ip[ip] <= 0:
+                    del self.by_ip[ip]
 
-    def submit(self, quiz_id: str, path: str, source_type: str, regen: bool = False):
-        """Caller must hold a reservation from try_reserve()."""
-        return self.pool.submit(self._run, quiz_id, path, source_type, regen)
+    def submit(self, quiz_id: str, path: str, source_type: str, regen: bool = False, ip: str | None = None):
+        """Caller must hold a reservation from reserve(ip)."""
+        return self.pool.submit(self._run, quiz_id, path, source_type, regen, ip)
 
     def shutdown(self) -> None:
         self.pool.shutdown(wait=False, cancel_futures=True)
 
-    def _run(self, quiz_id: str, path: str, source_type: str, regen: bool) -> None:
+    def _run(self, quiz_id: str, path: str, source_type: str, regen: bool, ip: str | None = None) -> None:
         try:
             self._generate(quiz_id, path, source_type, regen)
         finally:
-            self.release()
+            self.release(ip)
 
     def _generate(self, quiz_id: str, path: str, source_type: str, regen: bool = False) -> None:
         conn = db.connect(self.db_path)
+        original = None
         try:
             try:
                 if ai is None:
                     raise RuntimeError("app.ai unavailable")
                 row = conn.execute("SELECT source_filename FROM quizzes WHERE id=?", (quiz_id,)).fetchone()
-                extra = {}
                 if regen:  # ask for different passages than the current version uses
                     quotes = [r[0] for r in conn.execute(
                         "SELECT source_quote FROM questions WHERE quiz_id=? AND superseded=0", (quiz_id,))]
                     extra = {"phase": "edit", "avoid_quotes": quotes}
+                else:  # new upload or retry: claim the text, so a renamed or re-saved copy costs nothing
+                    def claim(doc):
+                        fp = text_fingerprint(doc.text)
+                        try:  # the unique index makes this atomic across concurrent workers
+                            conn.execute("UPDATE quizzes SET text_sha256=? WHERE id=?", (fp, quiz_id))
+                        except sqlite3.IntegrityError:
+                            other = conn.execute("SELECT id, duplicate_of FROM quizzes WHERE text_sha256=?",
+                                                 (fp,)).fetchone()
+                            raise DuplicateDocument(other and (other["duplicate_of"] or other["id"]))
+                    extra = {"on_document": claim}
                 quiz = ai.generate_quiz(quiz_id, path, source_type, filename=row[0] if row else None, **extra)
                 _store(conn, quiz_id, quiz, regen)
                 return
             except Exception as e:
                 code, reason = _failure(e)
+                original = getattr(e, "original_id", None)
                 log.warning("quiz %s %s failed: %s (%s)", quiz_id, "regeneration" if regen else "generation",
                             code, type(e).__name__)
             with db.tx(conn):
@@ -85,8 +126,8 @@ class Generator:
                     db.notify(conn, quiz_id, "quiz_failed", data={"failure_code": code, "retryable": False})
                 else:
                     conn.execute(
-                        "UPDATE quizzes SET status='failed', failure_code=?, failure_reason=? WHERE id=?",
-                        (code, reason, quiz_id),
+                        "UPDATE quizzes SET status='failed', failure_code=?, failure_reason=?, duplicate_of=? WHERE id=?",
+                        (code, reason, original, quiz_id),
                     )
                     db.notify(conn, quiz_id, "quiz_failed", data={"failure_code": code, "retryable": code in RETRYABLE})
         finally:
@@ -95,7 +136,11 @@ class Generator:
 
 def _failure(e: Exception) -> tuple[str, str]:
     # Never pass raw exception text through: provider errors could leak details.
+    if isinstance(e, DuplicateDocument):
+        return "duplicate", "This document is already in the library."
     if ai is not None and isinstance(e, ai.BudgetExhausted):
+        if getattr(ai, "budget_scope", lambda: "total")() == "daily":
+            return "budget_exhausted", "Today's AI budget is used up. Retry tomorrow."
         return "budget_exhausted", "The AI budget is used up, so no new quizzes can be made."
     if ai is not None and isinstance(e, ai.QuizGenerationError):
         code = getattr(e, "failure_code", None)

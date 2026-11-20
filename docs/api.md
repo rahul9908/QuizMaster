@@ -44,11 +44,13 @@ Every non-2xx response, including validation errors and unhandled exceptions, ha
 | 422 | `VALIDATION_ERROR` | Bad body/params. `details.fields`: `[{"field": "username", "issue": "..."}]` |
 | 422 | `INVALID_QUESTION` | Hand edit failed validation. `details.issues`: list of every problem found, from `quote_not_found`, `bad_options` (need 4 distinct non-empty), `bad_correct_index` (0-3), `hint_reveals_answer`, `bad_hints` (need 3 hints), `empty_text`, `too_long` (also for an over-length `text`/`source_quote`), `duplicate_question` (same text or source quote as another current question) |
 | 422 | `INVALID_USERNAME` | Username fails normalization rules. `details.issue` |
-| 429 | `RATE_LIMITED` | Limit hit. `details.limit`: `uploads`, `players`, `attempt_starts`, `regenerations` (per quiz), `regenerations_ip` (per client IP), `retry_requests`, `notifications` |
+| 409 | `DUPLICATE_DOCUMENT` | Upload of a file already in the library (same bytes). `details`: `quiz_id`, `title`, `status` of that quiz (its original when it is itself a refused copy). Nothing is generated |
+| 429 | `RATE_LIMITED` | Limit hit. `details.limit`: `uploads`, `uploads_daily` (per client IP), `ai_jobs` (all clients together), `players`, `attempt_starts`, `regenerations` (per quiz), `regenerations_ip`, `regenerations_daily` (per client IP), `retry_requests`, `notifications`, `speech` |
 | 429 | `GENERATION_QUEUE_FULL` | Too many quizzes generating/queued |
+| 429 | `TOO_MANY_IN_PROGRESS` | This client IP already has `GENERATIONS_PER_IP` jobs generating or waiting |
 | 500 | `INTERNAL_ERROR` | Anything unexpected (logged server-side, generic message) |
 | 503 | `AI_UNAVAILABLE` | Provider down/timing out when a call is needed, or the AI module failed to load (then `/api/quizmasters`, upload, starting an attempt and the cost endpoints return this; `/api/health` still answers with `ai_mode: stub`, `generation_available: false`) |
-| 503 | `BUDGET_EXHAUSTED` | Spending guard refuses new AI work. `details.provider` |
+| 503 | `BUDGET_EXHAUSTED` | Spending guard refuses new AI work. `details.provider`; `details.scope`: `total` (the budget) or `daily` (today's share, `AI_DAILY_BUDGET_SHARE`) |
 
 ### Quiz failure codes
 
@@ -60,6 +62,8 @@ Content problems are found during background processing, so they arrive as a `fa
 | `encrypted` | PDF is password-protected |
 | `corrupt` | File can't be parsed |
 | `empty` | No usable text |
+| `too_short` | Too little text for a quiz: under `MIN_DOC_CHARS` characters or `MIN_DOC_WORDS` different words. Found before any AI call ($0) |
+| `duplicate` | Same text as a quiz already in the library (a renamed or re-saved copy). Found before any AI call ($0); `duplicate_of` names that quiz. Not retryable |
 | `too_many_pages` | Over `MAX_PDF_PAGES` |
 | `too_few_questions` | Fewer than 5 valid questions after validation and one retry |
 | `ai_unavailable` | Provider failed during generation |
@@ -77,7 +81,10 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 | `MAX_PDF_PAGES` | `300` | Max PDF pages |
 | `ALLOWED_EXTENSIONS` | `pdf,txt` | Also checked against content (`%PDF-` magic; TXT must decode as UTF-8 or fallback encoding) |
 | `UPLOAD_TIMEOUT_S` | `60` | Seconds allowed to receive the whole upload body; slower → 408 `REQUEST_TIMEOUT`. A queue slot is reserved only after the file is fully received and validated |
-| `UPLOAD_RATE_LIMIT` | `5/hour` | Uploads per client IP |
+| `UPLOAD_RATE_LIMIT` | `5/hour` | Uploads per client IP. Retries and whole-quiz regenerations count here too (each makes a full quiz) |
+| `UPLOAD_DAILY_LIMIT` | `15/day` | The same, per day; more -> 429 `RATE_LIMITED`, `details.limit: "uploads_daily"` |
+| `AI_JOBS_GLOBAL_LIMIT` | `30/hour` | Every AI generation job (upload, retry, regeneration) from all clients together, so changing IP doesn't help; more -> 429 `RATE_LIMITED`, `details.limit: "ai_jobs"`. Refused uploads (duplicates, bad files) don't count |
+| `GENERATIONS_PER_IP` | `2` | Jobs one client IP may have generating or waiting; more -> 429 `TOO_MANY_IN_PROGRESS` |
 | `PLAYER_CREATE_RATE_LIMIT` | `30/hour` | Player creations per client IP |
 | `ATTEMPT_START_RATE_LIMIT` | `60/hour` | Attempt starts (`POST /quizzes/{id}/attempts`) per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "attempt_starts"` |
 | `MAX_CONCURRENT_GENERATIONS` | `2` | Quizzes generating at once |
@@ -87,8 +94,11 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 | `NOTIFICATIONS_RATE_LIMIT` | `1200/hour` | `POST /api/notifications/query` per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "notifications"` |
 | `REGENERATIONS_PER_IP` | `10/hour` | Owner regenerations per client IP across all quizzes; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations_ip"` |
 | `REGENERATIONS_PER_QUIZ` | `10/hour` | Owner regenerations (whole + single question) per quiz; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations"`. Budget guard also applies (503 `BUDGET_EXHAUSTED`) |
+| `REGENERATIONS_PER_IP_DAILY` | `30/day` | Owner regenerations per client IP per day; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations_daily"` |
+| `AI_DAILY_BUDGET_SHARE` | `0.25` | Share of each provider's budget that may be spent per UTC day, so one bad day can't drain it; `1` turns the daily cap off. When it binds, `BUDGET_EXHAUSTED` has `details.scope: "daily"` |
+| `MIN_DOC_CHARS` / `MIN_DOC_WORDS` | `300` / `50` | Smallest document worth a quiz (characters / different words); less fails as `too_short` before any AI call |
 | `OPENROUTER_BUDGET_USD` | `1.00` | Local spend cap for OpenRouter (owned by ai-agent) |
-| `XAI_BUDGET_USD` | `0` | Local spend cap for xAI (voice not built) |
+| `XAI_BUDGET_USD` | `0` | Local spend cap for xAI (quizmaster voice). `0` = browser voice only |
 | `AI_MODE` | auto | `stub` forces stub; otherwise `live` when a key is set |
 | `DB_PATH` | `/data/quizmaster.db` | SQLite file (on the named volume) |
 | `UPLOAD_DIR` | `/data/uploads` | Stored uploads (on the named volume) |
@@ -166,7 +176,7 @@ Upload a document. `multipart/form-data`, field `file`, plus optional text field
 202 { "id": "q_8f3a", "status": "processing", "edit_key": "k3x...43 chars" }
 ```
 `edit_key` appears **only in this response**. The frontend stores it in `localStorage` keyed by quiz id.
-Errors: 404 `PLAYER_NOT_FOUND` (unknown `username`), 422 `INVALID_USERNAME`, 400/415 `FILE_REJECTED`, 408 `REQUEST_TIMEOUT`, 413 `FILE_TOO_LARGE`, 422 `VALIDATION_ERROR` (no `file` field), 429 `RATE_LIMITED`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED` (live mode, guard already refusing), 503 `AI_UNAVAILABLE`.
+A file whose exact bytes are already in the library is refused with 409 `DUPLICATE_DOCUMENT` (any uploader, any IP): the owner regenerates that quiz instead. A renamed or re-saved copy with the same text becomes a `failed` quiz with `failure_code: "duplicate"` before any AI call. Errors: 404 `PLAYER_NOT_FOUND` (unknown `username`), 422 `INVALID_USERNAME`, 400/415 `FILE_REJECTED`, 408 `REQUEST_TIMEOUT`, 409 `DUPLICATE_DOCUMENT`, 413 `FILE_TOO_LARGE`, 422 `VALIDATION_ERROR` (no `file` field), 429 `RATE_LIMITED` (`uploads`, `uploads_daily`, `ai_jobs`), 429 `TOO_MANY_IN_PROGRESS`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED` (live mode, guard already refusing), 503 `AI_UNAVAILABLE`.
 
 The quiz `title` starts as the sanitized filename and becomes the generated title once `ready`.
 
@@ -203,12 +213,13 @@ Errors: 404 `QUIZ_NOT_FOUND`.
   "last_regen_error": null,
   "hints_per_attempt": 3,
   "owner_username": "rahul",
+  "duplicate_of": null,
   "created_at": "2026-11-20T05:31:00Z",
   "retryable": false
 }
 ```
 `owner_username`: string or `null` (anonymous upload or quiz created before this field existed). Informational only; it grants no rights (the `edit_key` does).
-`source_type`: `pdf | txt`. `location_type`: `page` (pdf) | `lines` (txt). `status`: `processing | ready | failed`. `question_count` is 0 unless `ready`. `ai_mode` = mode the quiz was generated in. `version` increments on every whole-quiz regeneration. **Whole-quiz regeneration adds no new `status`**: `status` stays `ready` and `regenerating` is `true` while it runs. Why: the old version stays fully playable meanwhile (no downtime, no stranded players), the swap is one transaction on success, and on failure the old version simply stays. Poll `GET /api/quizzes/{id}` to see `regenerating` flip. `retryable` is `true` only when `status` is `failed` and `failure_code` is one of `ai_unavailable`, `too_few_questions`, `interrupted`, `internal_error`, `budget_exhausted` (see `POST /api/quizzes/{id}/retry`).
+`source_type`: `pdf | txt`. `location_type`: `page` (pdf) | `lines` (txt). `status`: `processing | ready | failed`. `question_count` is 0 unless `ready`. `ai_mode` = mode the quiz was generated in. `version` increments on every whole-quiz regeneration. **Whole-quiz regeneration adds no new `status`**: `status` stays `ready` and `regenerating` is `true` while it runs. Why: the old version stays fully playable meanwhile (no downtime, no stranded players), the swap is one transaction on success, and on failure the old version simply stays. Poll `GET /api/quizzes/{id}` to see `regenerating` flip. `retryable` is `true` only when `status` is `failed` and `failure_code` is one of `ai_unavailable`, `too_few_questions`, `interrupted`, `internal_error`, `budget_exhausted` (see `POST /api/quizzes/{id}/retry`). `duplicate_of` is the id of the quiz that already has this document when this upload failed as a copy (`failure_code: "duplicate"`), else `null`; the UI shows such a copy only to its uploader, with a link to that quiz.
 
 ### POST /api/quizzes/{quiz_id}/attempts
 Start a new attempt (a player may start any number). Snapshots the quiz's current question set.
@@ -365,14 +376,14 @@ No body. Regenerates the whole quiz in the background (same queue and concurrenc
 ```json
 202 { "id": "q_8f3a", "status": "ready", "regenerating": true }
 ```
-On success `version` increments and new attempts get the new questions; on failure the old version stays and `last_regen_error` is set. Errors: 404 `QUIZ_NOT_FOUND`, 409 `QUIZ_BUSY` (already regenerating), 429 `RATE_LIMITED` (`regenerations`), 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`.
+On success `version` increments and new attempts get the new questions; on failure the old version stays and `last_regen_error` is set. A whole regeneration costs about as much as a new quiz, so it also counts against the upload limits (`uploads`, `uploads_daily`) and `ai_jobs`. Errors: 404 `QUIZ_NOT_FOUND`, 409 `QUIZ_BUSY` (already regenerating), 429 `RATE_LIMITED` (`regenerations`, `regenerations_ip`, `regenerations_daily`, `uploads`, `uploads_daily`, `ai_jobs`), 429 `TOO_MANY_IN_PROGRESS`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`.
 
 ### POST /api/quizzes/{quiz_id}/retry
 Exception to the "must be `ready`" rule above: this one needs a `failed` quiz. No body. Re-runs generation from the stored file (same queue and concurrency cap as uploads). Allowed only when `failure_code` is `ai_unavailable`, `too_few_questions`, `interrupted`, `internal_error` or `budget_exhausted`.
 ```json
 202 { "id": "q_8f3a", "status": "processing" }
 ```
-The quiz goes back to `processing` with `failure_code`/`failure_reason` cleared; poll `GET /api/quizzes/{id}`. Of concurrent retries exactly one gets 202, the rest 409 `QUIZ_NOT_READY` (`details.status: "processing"`). A retry counts against the same per-IP `uploads` rate limit as an upload (no separate limit). A request refused with any error leaves the quiz as it was. Errors: 404 `QUIZ_NOT_FOUND` (also wrong/missing key), 409 `QUIZ_NOT_READY` (`details.status`: quiz is not `failed`), 409 `QUIZ_NOT_RETRYABLE`, 429 `RATE_LIMITED` (`uploads`), 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`.
+The quiz goes back to `processing` with `failure_code`/`failure_reason` cleared; poll `GET /api/quizzes/{id}`. Of concurrent retries exactly one gets 202, the rest 409 `QUIZ_NOT_READY` (`details.status: "processing"`). A retry counts against the same per-IP upload limits as an upload (`uploads`, `uploads_daily`) and against `ai_jobs`. A request refused with any error leaves the quiz as it was. Errors: 404 `QUIZ_NOT_FOUND` (also wrong/missing key), 409 `QUIZ_NOT_READY` (`details.status`: quiz is not `failed`), 409 `QUIZ_NOT_RETRYABLE`, 429 `RATE_LIMITED` (`uploads`, `uploads_daily`, `ai_jobs`), 429 `TOO_MANY_IN_PROGRESS`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`.
 
 ### POST /api/quizzes/{quiz_id}/retry-requests
 Anyone (no edit key). A player asks the owner to retry a failed quiz. Body `{ "username": "bob" }` (normalised like other usernames; must already exist).
@@ -408,7 +419,7 @@ Only quizzes whose edit key matches are included; wrong or unknown pairs are sil
 Errors: 422 `VALIDATION_ERROR` (bad body, more than 50 quizzes), 429 `RATE_LIMITED` (`notifications`).
 
 ### POST /api/quizzes/{quiz_id}/questions/{question_id}/regenerate
-No body. Replaces one question (same document, new question; the old row is superseded). Synchronous (bounded by the AI deadline). Returns the new `QuestionFull` (new id, same `number`). Takes one generation slot while it runs (shared cap with uploads and whole regenerations). The avoid-list given to the AI is every current question's text and source quote. Errors: 404 `QUIZ_NOT_FOUND`, 404 `QUESTION_NOT_FOUND` (not a current question of this quiz), 409 `QUIZ_BUSY`, 409 `NO_UNUSED_CONTENT`, 429 `RATE_LIMITED`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`. A failed call leaves the question unchanged.
+No body. Replaces one question (same document, new question; the old row is superseded). Synchronous (bounded by the AI deadline). Returns the new `QuestionFull` (new id, same `number`). Takes one generation slot while it runs (shared cap with uploads and whole regenerations). The avoid-list given to the AI is every current question's text and source quote. Errors: 404 `QUIZ_NOT_FOUND`, 404 `QUESTION_NOT_FOUND` (not a current question of this quiz), 409 `QUIZ_BUSY`, 409 `NO_UNUSED_CONTENT`, 429 `RATE_LIMITED` (`regenerations`, `regenerations_ip`, `regenerations_daily`, `ai_jobs`), 429 `TOO_MANY_IN_PROGRESS`, 429 `GENERATION_QUEUE_FULL`, 503 `BUDGET_EXHAUSTED`, 503 `AI_UNAVAILABLE`. A failed call leaves the question unchanged.
 
 ### PATCH /api/quizzes/{quiz_id}/questions/{question_id}
 Hand edit. Any subset of `text`, `options`, `correct_index`, `hints`, `source_quote`; unspecified fields keep their values.
@@ -454,15 +465,15 @@ Overall spend against budget.
   "ai_mode": "live",
   "providers": [
     { "provider": "openrouter", "spent_usd": 0.031, "budget_usd": 1.0, "provider_reported_remaining_usd": 4.2,
-      "remaining_usd": 0.969, "blocked": false },
+      "remaining_usd": 0.219, "blocked": false, "daily_limit_usd": 0.25, "spent_today_usd": 0.031 },
     { "provider": "xai", "spent_usd": 0, "budget_usd": 0, "provider_reported_remaining_usd": null,
-      "remaining_usd": 0, "blocked": true }
+      "remaining_usd": 0, "blocked": true, "daily_limit_usd": 0, "spent_today_usd": 0 }
   ],
   "quizzes_made": 7,
   "avg_make_usd": 0.0044
 }
 ```
-`remaining_usd` = min(local budget − spent, provider-reported remaining when known). `blocked` = guard refuses new calls.
+`remaining_usd` = min(local budget − spent, provider-reported remaining when known, today's share − spent today). `daily_limit_usd` is `null` when `AI_DAILY_BUDGET_SHARE` is 1 (no daily cap). `blocked` = guard refuses new calls.
 
 ---
 
@@ -470,16 +481,16 @@ Overall spend against budget.
 
 - Quiz deletion, auth/passwords, recovering a lost edit key, restoring a superseded question version.
 
-### POST /api/quizzes/{quiz_id}/speech
-The quizmaster's voice for one line (xAI text-to-speech). Body:
+### POST /api/attempts/{attempt_id}/speech
+The quizmaster's voice for one line of this attempt's quizmaster (xAI text-to-speech). Header `X-Attempt-Token` (only people actually playing can use it). Body:
 ```json
-{ "persona_id": "quizbeard", "text": "<one of this quiz's lines for that persona>", "mood": "happy" }
+{ "text": "<one of this quiz's lines for the attempt's quizmaster>" }
 ```
-`mood` is optional: `happy | sad | neutral` (adds a light vocal cue such as a chuckle or a sigh).
+The server picks the tone from the line (intro: neutral; right-answer reactions and the high/mid verdicts: happy, with a light chuckle; wrong-answer reactions and the low verdict: sad, with a sigh). Any `mood` sent by the client is ignored, so each line is one paid recording.
 - `200` `audio/mpeg`: the MP3.
 - `204` (empty): no voice right now (no xAI key, voice budget used up, provider unreachable). The UI switches to the browser's built-in voice (free, client-side) for the rest of the page; play is unaffected. When `GET /api/health` reports `voice_available: false` the UI uses the browser voice from the start and never calls this endpoint.
-- `422 VALIDATION_ERROR`: `text` is not one of this quiz's own lines for that persona (intro, a reaction, or a verdict). Arbitrary text is refused, so the endpoint cannot be used to synthesize anything on the app's budget. These lines never contain answers.
-- `404 QUIZ_NOT_FOUND`, `429 RATE_LIMITED` (`details.limit: "speech"`, `SPEECH_RATE_LIMIT`, default `300/hour` per IP).
+- `422 VALIDATION_ERROR`: `text` is not one of this quiz's own lines for the attempt's quizmaster (intro, a reaction, or a verdict). Arbitrary text is refused, so the endpoint cannot be used to synthesize anything on the app's budget. These lines never contain answers.
+- `404 ATTEMPT_NOT_FOUND` (unknown attempt, or missing/wrong token), `429 RATE_LIMITED` (`details.limit: "speech"`, `SPEECH_RATE_LIMIT`, default `300/hour` per IP).
 
 Each line is synthesized once per voice and cached on the data volume, so replays are free. Every real call goes through the xAI budget guard and the ledger (provider `xai`, phase `play`, cost = characters x $15 / 1M), which makes "cost to play" a real number in `GET /api/quizzes/{id}/cost`.
 

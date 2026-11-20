@@ -12,7 +12,7 @@ export default function Play({ attemptId, onFinished, onLeave }) {
   const [selected, setSelected] = useState(null);
   const [busy, setBusy] = useState(null); // 'hint' | 'answer' | 'finish'
   const [err, setErr] = useState(null);
-  const voice = useVoice(att?.quiz_id, att?.quizmaster?.id);
+  const voice = useVoice(attemptId, att?.quizmaster?.id);
   const greeted = useRef(false);
 
   // Greet once the quiz has loaded (the Start click already counts as a user gesture for audio).

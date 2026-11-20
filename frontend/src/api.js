@@ -99,8 +99,14 @@ export function errorText(err) {
     case 'INVALID_USERNAME': return USERNAME_ISSUES[d.issue] || 'That username is not valid.';
     case 'RATE_LIMITED':
       if (d.limit === 'regenerations') return `Too many regenerations for this quiz. Try again in ${retryText(err.retryAfter)}.`;
+      if (d.limit === 'uploads') return `You've made a lot of quizzes in the last hour. Try again in ${retryText(err.retryAfter)}.`;
+      if (d.limit === 'uploads_daily') return 'You’ve reached today’s limit for new quizzes. Try again tomorrow.';
+      if (d.limit === 'regenerations_daily') return 'You’ve reached today’s limit for regenerating. Try again tomorrow.';
+      if (d.limit === 'ai_jobs') return `The quizmaster is very busy right now. Try again in ${retryText(err.retryAfter)}.`;
       return `Too many requests${d.limit ? ` (${d.limit})` : ''}. Try again in ${retryText(err.retryAfter)}.`;
     case 'GENERATION_QUEUE_FULL': return `Too many quizzes are being generated right now. Try again in ${retryText(err.retryAfter)}.`;
+    case 'TOO_MANY_IN_PROGRESS': return 'You already have quizzes being made. Wait for one to finish.';
+    case 'DUPLICATE_DOCUMENT': return 'This document is already in the library.';
     case 'QUIZ_NOT_RETRYABLE':
       return d.reason === 'file_missing' || d.failure_code === 'file_missing'
         ? 'The uploaded file is no longer on the server, so this quiz cannot be retried. Upload the file again.'
@@ -108,7 +114,10 @@ export function errorText(err) {
     case 'INTERNAL_ERROR': return 'The server hit an unexpected error. Please try again.';
     case 'REQUEST_TIMEOUT': return 'The upload took too long to arrive and was cancelled. Check your connection and try again.';
     case 'AI_UNAVAILABLE': return 'The AI quizmaster is unavailable right now. Please try again later.';
-    case 'BUDGET_EXHAUSTED': return 'The AI budget has been reached, so no new AI work can be done.';
+    case 'BUDGET_EXHAUSTED':
+      return d.scope === 'daily'
+        ? 'Today’s AI budget is used up. Try again tomorrow.'
+        : 'The AI budget has been reached, so no new AI work can be done.';
     default: return err.message || `Request failed (HTTP ${err.status}).`;
   }
 }
@@ -129,7 +138,8 @@ export function ownedQuizKeys() {
 
 const REGEN_ERRORS = {
   scanned: 'the PDF has no text layer', encrypted: 'the PDF is password-protected', corrupt: 'the file could not be parsed',
-  empty: 'no usable text', too_many_pages: 'too many pages', too_few_questions: 'fewer than 5 valid questions could be made',
+  empty: 'no usable text', too_short: 'the document has too little text', duplicate: 'the same document is already in the library',
+  too_many_pages: 'too many pages', too_few_questions: 'fewer than 5 valid questions could be made',
   ai_unavailable: 'the AI was unavailable', budget_exhausted: 'the AI budget was reached', interrupted: 'the server restarted',
   internal_error: 'an unexpected server error',
 };

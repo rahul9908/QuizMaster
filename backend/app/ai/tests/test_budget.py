@@ -82,9 +82,10 @@ def test_costs_summary_shape(write, live):
     assert s["ai_mode"] == "live" and s["quizzes_made"] == 1 and s["avg_make_usd"] == 0.004
     orr, xai = s["providers"]
     assert orr == {"provider": "openrouter", "spent_usd": 0.004, "budget_usd": 1.0,
-                   "provider_reported_remaining_usd": 4.2, "remaining_usd": 0.996, "blocked": False}
+                   "provider_reported_remaining_usd": 4.2, "remaining_usd": 0.996, "blocked": False,
+                   "daily_limit_usd": None, "spent_today_usd": 0.004}
     assert xai == {"provider": "xai", "spent_usd": 0, "budget_usd": 0.0, "provider_reported_remaining_usd": None,
-                   "remaining_usd": 0, "blocked": True}
+                   "remaining_usd": 0, "blocked": True, "daily_limit_usd": None, "spent_today_usd": 0}
     assert ai.generation_available() is True
 
 
@@ -132,3 +133,21 @@ def test_init_marks_processing_interrupted(tmp_path):
     ai.init(db)
     c = sqlite3.connect(db)
     assert c.execute("SELECT status FROM ai_quizzes WHERE quiz_id='P'").fetchone()[0] == "interrupted"
+
+
+def test_daily_share_caps_spend_per_day(monkeypatch):
+    """With AI_DAILY_BUDGET_SHARE=0.25 of $1, a day can spend $0.25: the guard refuses before that
+    and says the daily cap (not the total budget) is the limit."""
+    monkeypatch.setenv("OPENROUTER_BUDGET_USD", "1.00")
+    monkeypatch.setenv("AI_BUDGET_SAFETY_USD", "0")
+    monkeypatch.setenv("AI_DAILY_BUDGET_SHARE", "0.25")
+    rid = budget.reserve("openrouter", "D", "make", "m", 0.20)
+    budget.settle(rid, tokens_in=1, tokens_out=1, cost=0.20, cost_source="computed", status="ok")
+    assert budget.can_afford("openrouter", 0.05) and not budget.can_afford("openrouter", 0.06)
+    with pytest.raises(ai.BudgetExhausted):
+        budget.reserve("openrouter", "D", "make", "m", 0.06)
+    assert ai.budget_scope() == "daily"
+    orr = ai.costs_summary()["providers"][0]
+    assert orr["daily_limit_usd"] == 0.25 and orr["spent_today_usd"] == 0.2 and orr["remaining_usd"] == 0.05
+    monkeypatch.setenv("AI_DAILY_BUDGET_SHARE", "1")  # off: the total budget is the only limit again
+    assert budget.can_afford("openrouter", 0.5) and ai.budget_scope() == "total"

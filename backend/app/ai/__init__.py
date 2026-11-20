@@ -9,7 +9,8 @@ from .persona import DEFAULT_PERSONA, PERSONAS
 
 __all__ = ["init", "ai_mode", "generation_available", "PERSONAS", "DEFAULT_PERSONA", "generate_quiz", "regenerate_question", "validate_edit", "InvalidQuestion",
            "QuizGenerationError", "BudgetExhausted", "quiz_cost", "costs_summary",
-           "GeneratedQuiz", "Question", "PersonaLines", "speak", "voice_available", "VoiceUnavailable"]
+           "GeneratedQuiz", "Question", "PersonaLines", "speak", "voice_available", "VoiceUnavailable",
+           "budget_scope"]
 
 
 def init(db_path: str) -> None:
@@ -30,6 +31,11 @@ def quiz_cost(quiz_id: str) -> dict:
 
 def costs_summary() -> dict:
     return budget.costs_summary(ai_mode(), {"openrouter": quiz_worst_case(fetch=False), "xai": 0.0})
+
+
+def budget_scope(provider: str = "openrouter") -> str:
+    """'daily' when today's share of the budget (AI_DAILY_BUDGET_SHARE) is what blocks new work."""
+    return budget.scope(provider)
 
 
 def voice_available() -> bool:

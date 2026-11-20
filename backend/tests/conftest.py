@@ -149,7 +149,12 @@ def client(make_client):
     return make_client()
 
 
-def upload_txt(c, name="notes.txt", data=b"Some plain text.\nMore text.\n", ip=None):
+_uploads = iter(range(10**6))
+
+
+def upload_txt(c, name="notes.txt", data=None, ip=None):
+    # Each default upload is a different document; an identical file is refused as a duplicate.
+    data = data if data is not None else f"Some plain text.\nMore text.\n{next(_uploads)}\n".encode()
     headers = {"X-Forwarded-For": ip} if ip else {}
     return c.post("/api/quizzes", files={"file": (name, data, "text/plain")}, headers=headers)
 
@@ -168,7 +173,7 @@ DOC = b"Some plain text.\nMore text.\n" + b"".join(b"SECRET_QUOTE_%d\n" % i for 
 
 
 def ready_quiz(c, data=DOC):
-    r = upload_txt(c, data=data)
+    r = upload_txt(c, data=data + str(next(_uploads)).encode())  # a distinct document each time
     assert r.status_code == 202, r.text
     q = wait_quiz(c, r.json()["id"])
     assert q["status"] == "ready", q

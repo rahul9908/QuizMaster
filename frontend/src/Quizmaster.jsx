@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from './api.js';
+import { api, getToken } from './api.js';
 import Ico from './icons.jsx';
 
 const BASE = import.meta.env.VITE_API_BASE || '/api';
@@ -31,10 +31,10 @@ function browserVoice(names) {
 }
 
 // Speaks quizmaster lines and moves the character's mouth while it talks: the xAI voice through
-// POST /api/quizzes/{id}/speech (cached server-side, budget-guarded) when the backend has it,
-// otherwise the browser voice above. Muted, or no speech support at all, means silence; text
-// and animation never depend on the voice.
-export function useVoice(quizId, persona) {
+// POST /api/attempts/{id}/speech (needs the attempt's token; cached server-side, budget-guarded)
+// when the backend has it, otherwise the browser voice above. Muted, or no speech support at all,
+// means silence; text and animation never depend on the voice.
+export function useVoice(attemptId, persona) {
   const [muted, setMuted] = useState(() => { try { return localStorage.getItem('qm_voice_muted') === '1'; } catch { return false; } });
   const [mode, setMode] = useState(null); // 'xai' | 'browser' | null; known once /health answers
   const [level, setLevel] = useState(0); // 0..1 mouth opening
@@ -92,23 +92,22 @@ export function useVoice(quizId, persona) {
   }
 
   const speak = useCallback(async (text, mood = 'neutral') => {
-    if (!text || !quizId || !persona || !mode || mutedRef.current) return;
+    if (!text || !attemptId || !persona || !mode || mutedRef.current) return;
     stop();
     const my = seq.current;
     if (mode === 'xai' && !xaiDown.current) {
-      const key = `${mood}|${text}`;
-      let url = urls.current.get(key);
+      let url = urls.current.get(text);
       if (!url) {
-        try {
-          const res = await fetch(`${BASE}/quizzes/${encodeURIComponent(quizId)}/speech`, {
+        try { // the server picks the tone; `mood` only shapes the browser voice below
+          const res = await fetch(`${BASE}/attempts/${encodeURIComponent(attemptId)}/speech`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ persona_id: persona, text, mood }),
+            headers: { 'Content-Type': 'application/json', 'X-Attempt-Token': getToken(attemptId) || '' },
+            body: JSON.stringify({ text }),
             signal: AbortSignal.timeout(8000),
           });
           if (res.status === 200) {
             url = URL.createObjectURL(await res.blob());
-            urls.current.set(key, url);
+            urls.current.set(text, url);
           }
         } catch {
           /* timeout or offline */
@@ -119,7 +118,7 @@ export function useVoice(quizId, persona) {
       xaiDown.current = true; // 204 (no key, budget used, provider down), error or timeout: browser voice from now on
     }
     if (synth) sayInBrowser(text, mood);
-  }, [quizId, persona, mode, stop]);
+  }, [attemptId, persona, mode, stop]);
 
   // xAI audio: the mouth follows its measured loudness.
   function playAudio(url) {

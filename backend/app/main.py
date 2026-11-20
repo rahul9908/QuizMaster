@@ -66,16 +66,22 @@ class RateLimiter:
         self.lock = threading.Lock()
 
     def hit(self, key: str, limit: int, window: int, name: str) -> None:
+        self.hit_many((key, limit, window, name))
+
+    def hit_many(self, *limits: tuple[str, int, int, str]) -> None:
+        """All or nothing: if any limit is full, none of them counts this request."""
         now = time.monotonic()
         with self.lock:
-            q = self.hits[key]
-            while q and q[0] <= now - window:
-                q.popleft()
-            if len(q) >= limit:
-                wait = max(1, math.ceil(q[0] + window - now))
-                raise ApiError(429, "RATE_LIMITED", "Too many requests. Try again later.",
-                               {"limit": name}, retry_after=wait)
-            q.append(now)
+            for key, limit, window, name in limits:
+                q = self.hits[key]
+                while q and q[0] <= now - window:
+                    q.popleft()
+                if len(q) >= limit:
+                    wait = max(1, math.ceil(q[0] + window - now))
+                    raise ApiError(429, "RATE_LIMITED", "Too many requests. Try again later.",
+                                   {"limit": name}, retry_after=wait)
+            for key, *_ in limits:
+                self.hits[key].append(now)
 
 
 @lru_cache(maxsize=8)
@@ -129,6 +135,53 @@ def require_ai():
     if worker.ai is None:
         raise ApiError(503, "AI_UNAVAILABLE", "The quiz generator is unavailable right now.")
     return worker.ai
+
+
+def budget_exhausted(ai) -> ApiError:
+    daily = getattr(ai, "budget_scope", lambda: "total")() == "daily"
+    return ApiError(503, "BUDGET_EXHAUSTED",
+                    "Today's AI budget is used up. Try again tomorrow." if daily
+                    else "The AI budget is used up; no new work can be started.",
+                    {"provider": "openrouter", "scope": "daily" if daily else "total"})
+
+
+def require_generation(ai) -> None:
+    if ai.ai_mode() == "live" and not ai.generation_available():
+        raise budget_exhausted(ai)
+
+
+# Spend limits. Uploads, retries and whole-quiz regenerations all make a full quiz, so they share
+# one per-IP budget; every AI job also counts toward one limit across all IPs.
+def upload_limits(s: Settings, ip: str) -> list:
+    return [(f"upload:{ip}", *s.upload_rate, "uploads"), (f"upload_day:{ip}", *s.upload_daily_rate, "uploads_daily")]
+
+
+def regen_limits(s: Settings, quiz_id: str, ip: str) -> list:
+    return [(f"regen:{quiz_id}", *s.regen_rate, "regenerations"), (f"regen_ip:{ip}", *s.regen_ip_rate, "regenerations_ip"),
+            (f"regen_day:{ip}", *s.regen_ip_daily_rate, "regenerations_daily")]
+
+
+def ai_job_limit(s: Settings) -> tuple:
+    return ("ai_jobs", *s.ai_jobs_rate, "ai_jobs")
+
+
+def reserve_slot(gen, ip: str) -> None:
+    why = gen.reserve(ip)
+    if why == "ip":
+        raise ApiError(429, "TOO_MANY_IN_PROGRESS", "You already have quizzes being made. Wait for one to finish.",
+                       retry_after=30)
+    if why:
+        raise ApiError(429, "GENERATION_QUEUE_FULL", "Too many quizzes are being made. Try again shortly.",
+                       retry_after=30)
+
+
+def duplicate_document(conn, row) -> ApiError:
+    """409 naming the quiz that already has this document (its original, if it is itself a copy)."""
+    if row["duplicate_of"]:
+        row = conn.execute("SELECT id, title, status, duplicate_of FROM quizzes WHERE id=?",
+                           (row["duplicate_of"],)).fetchone() or row
+    return ApiError(409, "DUPLICATE_DOCUMENT", "This document is already in the library.",
+                    {"quiz_id": row["id"], "title": row["title"], "status": row["status"]})
 
 
 def get_db(request: Request):
@@ -203,7 +256,7 @@ def quiz_out(row) -> dict:
     return {k: row[k] for k in ("id", "title", "source_filename", "source_type", "status",
                                 "failure_code", "failure_reason", "question_count", "ai_mode",
                                 "created_at", "version", "last_regen_error", "hints_per_attempt",
-                                "owner_username")} | {
+                                "owner_username", "duplicate_of")} | {
         "location_type": "page" if row["source_type"] == "pdf" else "lines",
         "regenerating": bool(row["regenerating"]),
         "retryable": row["status"] == "failed" and row["failure_code"] in RETRYABLE}
@@ -331,6 +384,7 @@ class QuizOut(BaseModel):
     last_regen_error: Optional[str]
     hints_per_attempt: int
     owner_username: Optional[str] = None
+    duplicate_of: Optional[str] = None
     created_at: str
     retryable: bool
 
@@ -371,9 +425,7 @@ class NotificationsOut(BaseModel):
 
 
 class SpeechIn(BaseModel):
-    persona_id: str = Field(max_length=40)
     text: str = Field(min_length=1, max_length=400)
-    mood: Optional[str] = Field(default=None, pattern="^(happy|sad|neutral)$")
 
 
 class SettingsIn(BaseModel):
@@ -633,52 +685,58 @@ def get_player(username: str, conn=Depends(get_db)):
 @api.post("/quizzes", response_model=UploadOut, status_code=202)
 async def upload_quiz(request: Request):
     s: Settings = request.app.state.settings
-    request.app.state.limiter.hit(f"upload:{client_ip(request)}", *s.upload_rate, "uploads")
+    ip = client_ip(request)
+    request.app.state.limiter.hit_many(*upload_limits(s, ip))
     ai = require_ai()
-    if ai.ai_mode() == "live" and not ai.generation_available():
-        raise ApiError(503, "BUDGET_EXHAUSTED", "The AI budget is used up; no new quizzes can be made.",
-                       {"provider": "openrouter"})
+    require_generation(ai)
     length = request.headers.get("content-length", "")
     if length.isdigit() and int(length) > s.upload_max_bytes + MULTIPART_SLACK:
         raise too_large(s.upload_max_mb)
-    ip = client_ip(request)
     try:  # a stalled body must not hold a worker or a queue slot
         async with asyncio.timeout(s.upload_timeout_s):
-            upload_name, path, ext, owner = await _receive_upload(request, s)
+            upload_name, path, ext, owner, digest = await _receive_upload(request, s)
     except TimeoutError:
         raise ApiError(408, "REQUEST_TIMEOUT", "The upload took too long. Try again.")
-    # Queue slot reserved only once the file is fully received and validated.
     gen: worker.Generator = request.app.state.gen
-    if not gen.try_reserve():
-        with suppress(FileNotFoundError):
-            os.remove(path)
-        raise ApiError(429, "GENERATION_QUEUE_FULL", "Too many quizzes are being made. Try again shortly.",
-                       retry_after=30)
-    quiz_id = os.path.basename(path).rsplit(".", 1)[0]
-    name = clean_filename(upload_name, ext)
-    edit_key = secrets.token_urlsafe(32)  # shown once; only the hash is stored
+    reserved = False
+    conn = db.connect(s.db_path)
     try:
-        conn = db.connect(s.db_path)
+        same = "SELECT id, title, status, duplicate_of FROM quizzes WHERE file_sha256=?"
+        if row := conn.execute(same, (digest,)).fetchone():  # identical file: point to it, spend nothing
+            raise duplicate_document(conn, row)
+        # Queue slot reserved only once the file is fully received, validated and new.
+        reserve_slot(gen, ip)
+        reserved = True
+        request.app.state.limiter.hit(*ai_job_limit(s))
+        quiz_id = os.path.basename(path).rsplit(".", 1)[0]
+        name = clean_filename(upload_name, ext)
+        edit_key = secrets.token_urlsafe(32)  # shown once; only the hash is stored
         try:
             conn.execute(
                 "INSERT INTO quizzes (id, title, source_filename, source_type, stored_path, status, "
-                "ai_mode, created_at, uploader_ip, edit_key_hash, hints_per_attempt, owner_username) "
-                "VALUES (?,?,?,?,?, 'processing', ?, ?, ?, ?, ?, ?)",
+                "ai_mode, created_at, uploader_ip, edit_key_hash, hints_per_attempt, owner_username, file_sha256) "
+                "VALUES (?,?,?,?,?, 'processing', ?, ?, ?, ?, ?, ?, ?)",
                 (quiz_id, name, name, ext, path, ai.ai_mode(), db.now(), ip, hash_token(edit_key),
-                 s.hints_per_quiz, owner))
-        finally:
-            conn.close()
-        gen.submit(quiz_id, path, ext)
+                 s.hints_per_quiz, owner, digest))
+        except sqlite3.IntegrityError:  # the same file arrived twice at once: the other one won
+            row = conn.execute(same, (digest,)).fetchone()
+            if not row:
+                raise
+            raise duplicate_document(conn, row)
+        gen.submit(quiz_id, path, ext, ip=ip)
     except BaseException:
-        gen.release()
+        if reserved:
+            gen.release(ip)
         with suppress(FileNotFoundError):
             os.remove(path)
         raise
+    finally:
+        conn.close()
     return {"id": quiz_id, "status": "processing", "edit_key": edit_key}
 
 
 async def _receive_upload(request: Request, s: Settings):
-    """Receive + validate the file; returns (client filename, stored path, ext). No DB row yet."""
+    """Receive + validate the file; returns (client filename, stored path, ext, owner, sha256). No DB row yet."""
     form = await request.form(max_files=1, max_fields=2)
     upload = form.get("file")
     if not isinstance(upload, UploadFile) or not upload.filename:
@@ -700,12 +758,14 @@ async def _receive_upload(request: Request, s: Settings):
                        {"reason": "bad_extension"})
     path = os.path.join(s.upload_dir, f"{new_id('q')}.{ext}")  # server-generated name only
     size = 0
+    digest = hashlib.sha256()
     try:
         with open(path, "wb") as out:
             while chunk := await upload.read(1024 * 1024):
                 size += len(chunk)
                 if size > s.upload_max_bytes:
                     raise too_large(s.upload_max_mb)
+                digest.update(chunk)
                 out.write(chunk)
         if size == 0:
             raise ApiError(400, "FILE_REJECTED", "The file is empty.", {"reason": "empty"})
@@ -716,7 +776,7 @@ async def _receive_upload(request: Request, s: Settings):
         with suppress(FileNotFoundError):
             os.remove(path)
         raise
-    return upload.filename, path, ext, owner
+    return upload.filename, path, ext, owner, digest.hexdigest()
 
 
 @api.get("/quizzes", response_model=QuizList)
@@ -1035,13 +1095,10 @@ def regenerate_quiz(quiz_id: str, request: Request, conn=Depends(get_db), key: O
     ai = require_ai()
     if quiz["regenerating"]:
         raise busy("regenerating")
-    if ai.ai_mode() == "live" and not ai.generation_available():
-        raise ApiError(503, "BUDGET_EXHAUSTED", "The AI budget is used up; no new work can be started.",
-                       {"provider": "openrouter"})
+    require_generation(ai)
     gen: worker.Generator = st.gen
-    if not gen.try_reserve():
-        raise ApiError(429, "GENERATION_QUEUE_FULL", "Too many quizzes are being made. Try again shortly.",
-                       retry_after=30)
+    ip = client_ip(request)
+    reserve_slot(gen, ip)
     claimed = False
     try:
         # Atomic claim: of two concurrent calls exactly one flips 0 -> 1.
@@ -1053,13 +1110,14 @@ def regenerate_quiz(quiz_id: str, request: Request, conn=Depends(get_db), key: O
             question_edit_running = quiz_id in st.edit_busy
         if question_edit_running:
             raise busy("editing")
-        st.limiter.hit(f"regen:{quiz_id}", *st.settings.regen_rate, "regenerations")
-        st.limiter.hit(f"regen_ip:{client_ip(request)}", *st.settings.regen_ip_rate, "regenerations_ip")
-        gen.submit(quiz_id, quiz["stored_path"], quiz["source_type"], regen=True)
+        # A whole new set of questions costs about as much as a new quiz, so it also uses the upload budget.
+        st.limiter.hit_many(*regen_limits(st.settings, quiz_id, ip), *upload_limits(st.settings, ip),
+                            ai_job_limit(st.settings))
+        gen.submit(quiz_id, quiz["stored_path"], quiz["source_type"], regen=True, ip=ip)
     except BaseException:
         if claimed:
             conn.execute("UPDATE quizzes SET regenerating=0 WHERE id=?", (quiz_id,))
-        gen.release()
+        gen.release(ip)
         raise
     return {"id": quiz_id, "status": "ready", "regenerating": True}
 
@@ -1077,13 +1135,10 @@ def retry_quiz(quiz_id: str, request: Request, conn=Depends(get_db), key: Option
         raise ApiError(409, "QUIZ_NOT_RETRYABLE", "The stored file is gone. Please re-upload.",
                        {"failure_code": quiz["failure_code"], "reason": "file_missing"})
     ai = require_ai()
-    if ai.ai_mode() == "live" and not ai.generation_available():
-        raise ApiError(503, "BUDGET_EXHAUSTED", "The AI budget is used up; no new work can be started.",
-                       {"provider": "openrouter"})
-    st.limiter.hit(f"upload:{client_ip(request)}", *st.settings.upload_rate, "uploads")  # shares the upload budget
-    if not st.gen.try_reserve():
-        raise ApiError(429, "GENERATION_QUEUE_FULL", "Too many quizzes are being made. Try again shortly.",
-                       retry_after=30)
+    require_generation(ai)
+    ip = client_ip(request)
+    st.limiter.hit_many(*upload_limits(st.settings, ip), ai_job_limit(st.settings))  # shares the upload budget
+    reserve_slot(st.gen, ip)
     try:  # atomic claim: of N concurrent retries exactly one flips failed -> processing
         won = conn.execute(
             "UPDATE quizzes SET status='processing', failure_code=NULL, failure_reason=NULL, ai_mode=? "
@@ -1094,12 +1149,12 @@ def retry_quiz(quiz_id: str, request: Request, conn=Depends(get_db), key: Option
             raise ApiError(409, "QUIZ_NOT_READY", "This quiz is already being retried.",
                            {"status": cur["status"] if cur else "processing"})
     except BaseException:
-        st.gen.release()
+        st.gen.release(ip)
         raise
     try:
-        st.gen.submit(quiz_id, quiz["stored_path"], quiz["source_type"])
+        st.gen.submit(quiz_id, quiz["stored_path"], quiz["source_type"], ip=ip)
     except BaseException:
-        st.gen.release()
+        st.gen.release(ip)
         conn.execute("UPDATE quizzes SET status='failed', failure_code=?, failure_reason=? "
                      "WHERE id=? AND status='processing'", (quiz["failure_code"], quiz["failure_reason"], quiz_id))
         raise
@@ -1129,26 +1184,38 @@ def request_retry(quiz_id: str, body: PlayerIn, request: Request, conn=Depends(g
     return JSONResponse({"requested": True, "already": bool(already)}, status_code=200 if already else 201)
 
 
-@api.post("/quizzes/{quiz_id}/speech")
-def quizmaster_speech(quiz_id: str, body: SpeechIn, request: Request, conn=Depends(get_db)):
-    """MP3 of one quizmaster line. Only this quiz's own persona lines can be spoken (they never
-    contain answers), so the endpoint can't be used to synthesize arbitrary text on our budget.
-    204 = no voice right now (no key, budget used up, provider down); the UI just stays silent."""
+def line_mood(lines: dict, text: str) -> Optional[str]:
+    """The tone for one of the quizmaster's own lines, or None if it isn't one."""
+    if text == lines["intro"]:
+        return "neutral"
+    if text in lines["correct_reactions"]:
+        return "happy"
+    if text in lines["incorrect_reactions"]:
+        return "sad"
+    tier = next((t for t, v in lines["verdicts"].items() if v == text), None)
+    return None if tier is None else "sad" if tier == "low" else "happy"
+
+
+@api.post("/attempts/{attempt_id}/speech")
+def quizmaster_speech(attempt_id: str, body: SpeechIn, request: Request, conn=Depends(get_db),
+                      token: Optional[str] = Token):
+    """MP3 of one line by this attempt's quizmaster. Needs the attempt's token, so only people
+    actually playing can use it, and only the quiz's own lines for that quizmaster (they never
+    contain answers), so it can't synthesize arbitrary text on our budget. The server picks the
+    tone, so each line is paid for once. 204 = no voice right now; the UI uses the browser voice."""
     st = request.app.state
     st.limiter.hit(f"speech:{client_ip(request)}", *st.settings.speech_rate, "speech")
-    ai = worker.ai
-    if conn.execute("SELECT 1 FROM quizzes WHERE id=?", (quiz_id,)).fetchone() is None:
-        raise ApiError(404, "QUIZ_NOT_FOUND", "Quiz not found.")
-    lines = persona_lines(conn, quiz_id, body.persona_id)
-    allowed = {lines["intro"], *lines["correct_reactions"], *lines["incorrect_reactions"], *lines["verdicts"].values()}
+    a = load_attempt(conn, attempt_id, token)
     text = body.text.strip()
-    if not text or text not in allowed:
+    mood = line_mood(persona_lines(conn, a["quiz_id"], a["quizmaster_id"]), text) if text else None
+    if mood is None:
         raise ApiError(422, "VALIDATION_ERROR", "Only this quizmaster's own lines can be spoken.",
                        {"fields": [{"field": "text", "issue": "not a quizmaster line for this quiz"}]})
+    ai = worker.ai
     if ai is None or not hasattr(ai, "speak"):
         return Response(status_code=204)
     try:
-        audio = ai.speak(quiz_id, body.persona_id, text, body.mood or "")
+        audio = ai.speak(a["quiz_id"], a["quizmaster_id"], text, mood)
     except ai.VoiceUnavailable:
         return Response(status_code=204)
     return Response(audio, media_type="audio/mpeg", headers={"Cache-Control": "private, max-age=86400"})
@@ -1181,26 +1248,23 @@ def regenerate_question(quiz_id: str, question_id: str, request: Request, conn=D
     ai = require_ai()
     with editing(request, conn, quiz_id):
         current_question(conn, quiz_id, question_id)
-        if not st.gen.try_reserve():  # shares the generation cap with uploads and whole regenerations
-            raise ApiError(429, "GENERATION_QUEUE_FULL", "Too many quizzes are being made. Try again shortly.",
-                           retry_after=30)
+        ip = client_ip(request)
+        reserve_slot(st.gen, ip)  # shares the generation cap with uploads and whole regenerations
         try:
-            st.limiter.hit(f"regen:{quiz_id}", *st.settings.regen_rate, "regenerations")
-            st.limiter.hit(f"regen_ip:{client_ip(request)}", *st.settings.regen_ip_rate, "regenerations_ip")
+            st.limiter.hit_many(*regen_limits(st.settings, quiz_id, ip), ai_job_limit(st.settings))
             cur = current_questions(conn, quiz_id)
             avoid = [r["text"] for r in cur] + [r["source_quote"] for r in cur]
             try:
                 new = ai.regenerate_question(quiz_id, quiz["stored_path"], quiz["source_type"], avoid,
                                              filename=quiz["source_filename"])
             except ai.BudgetExhausted:
-                raise ApiError(503, "BUDGET_EXHAUSTED", "The AI budget is used up; no new work can be started.",
-                               {"provider": "openrouter"})
+                raise budget_exhausted(ai)
             except ai.QuizGenerationError as e:
                 if getattr(e, "failure_code", None) == "no_unused_content":
                     raise ApiError(409, "NO_UNUSED_CONTENT", "No unused passages left in the document.")
                 raise ApiError(503, "AI_UNAVAILABLE", "Couldn't make a new question right now. Try again.")
         finally:
-            st.gen.release()
+            st.gen.release(ip)
         return swap_question(conn, quiz_id, question_id, new)
 
 
@@ -1313,7 +1377,8 @@ async def lifespan(app: FastAPI):
         except Exception:
             log.exception("app.ai init failed; generation disabled")
             worker.ai = None
-    app.state.gen = worker.Generator(s.db_path, s.max_concurrent_generations, s.generation_queue_max)
+    app.state.gen = worker.Generator(s.db_path, s.max_concurrent_generations, s.generation_queue_max,
+                                     s.generations_per_ip)
     yield
     app.state.gen.shutdown()
 

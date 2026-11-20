@@ -30,15 +30,20 @@ def quiz_worst_case(fetch: bool = False) -> float:
 
 
 def generate_quiz(quiz_id: str, file_path: str, source_type: str, filename: str | None = None,
-                  phase: str = "make", avoid_quotes: list[str] | None = None) -> GeneratedQuiz:
+                  phase: str = "make", avoid_quotes: list[str] | None = None,
+                  on_document=None) -> GeneratedQuiz:
     """`filename` (the user's original name) is the title fallback when the document-derived
-    title would reveal an answer. `phase` ("make" | "edit" for whole-quiz regeneration) labels the ledger."""
+    title would reveal an answer. `phase` ("make" | "edit" for whole-quiz regeneration) labels the ledger.
+    `on_document(doc)` runs after the text is read and before any AI call; raising there stops it ($0)."""
     if phase not in ("make", "edit"):
         raise ValueError("phase must be 'make' or 'edit'")
     mode = ai_mode()
     budget.record_quiz(quiz_id, mode, "processing")
     try:
         doc = ingest.load(file_path, source_type)
+        ingest.require_enough_text(doc)
+        if on_document:
+            on_document(doc)
         quiz = stub.build(doc) if mode == "stub" else _live(quiz_id, doc, filename, phase, avoid_quotes)
         _no_spoilers(quiz, filename)
     except BaseException:

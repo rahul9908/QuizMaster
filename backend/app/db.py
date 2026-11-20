@@ -1,4 +1,5 @@
 """SQLite schema and connection helpers (stdlib sqlite3)."""
+import hashlib
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -54,8 +55,13 @@ CREATE TABLE IF NOT EXISTS quizzes (
     regenerating    INTEGER NOT NULL DEFAULT 0,
     last_regen_error TEXT,
     hints_per_attempt INTEGER NOT NULL DEFAULT 3 CHECK (hints_per_attempt BETWEEN 0 AND 5),
-    owner_username  TEXT                    -- NULL: anonymous or pre-feature quiz
+    owner_username  TEXT,                   -- NULL: anonymous or pre-feature quiz
+    file_sha256     TEXT,                   -- uploaded bytes: an identical file is refused at upload
+    text_sha256     TEXT,                   -- extracted text: a re-saved copy stops before any AI call
+    duplicate_of    TEXT                    -- set when this upload failed as a copy of that quiz
 );
+CREATE UNIQUE INDEX IF NOT EXISTS quizzes_file_sha ON quizzes (file_sha256) WHERE file_sha256 IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS quizzes_text_sha ON quizzes (text_sha256) WHERE text_sha256 IS NOT NULL;
 {QUESTIONS_DDL}
 CREATE TABLE IF NOT EXISTS hints (
     question_id TEXT NOT NULL REFERENCES questions(id),
@@ -160,6 +166,7 @@ def _migrate(conn, default_hints: int) -> None:
     try:
         conn.execute("DROP TRIGGER IF EXISTS hint_cap")  # recreated by SCHEMA; blocks table renames
         for col, ddl in (("owner_username", "TEXT"), ("uploader_ip", "TEXT"),("edit_key_hash", "TEXT"),
+                         ("file_sha256", "TEXT"), ("text_sha256", "TEXT"), ("duplicate_of", "TEXT"),
                          ("version", "INTEGER NOT NULL DEFAULT 1"),
                          ("regenerating", "INTEGER NOT NULL DEFAULT 0"), ("last_regen_error", "TEXT"),
                          ("hints_per_attempt", f"INTEGER NOT NULL DEFAULT {int(default_hints)}")):
@@ -212,5 +219,14 @@ def init_db(path: str, default_hints: int = 3) -> None:
         )
         conn.execute(  # a regeneration cut off by a restart: old version stays live
             "UPDATE quizzes SET regenerating = 0, last_regen_error = 'interrupted' WHERE regenerating = 1")
+        # Quizzes from before duplicate detection: fingerprint their stored files once.
+        for qid, stored in conn.execute("SELECT id, stored_path FROM quizzes "
+                                        "WHERE file_sha256 IS NULL AND duplicate_of IS NULL").fetchall():
+            try:
+                with open(stored, "rb") as f:
+                    digest = hashlib.file_digest(f, "sha256").hexdigest()
+                conn.execute("UPDATE quizzes SET file_sha256 = ? WHERE id = ?", (digest, qid))
+            except (OSError, sqlite3.IntegrityError):
+                pass  # file gone, or an older copy of the same file already holds this fingerprint
     finally:
         conn.close()
