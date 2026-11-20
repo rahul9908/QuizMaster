@@ -30,7 +30,8 @@ a { color: var(--link); }
 /* shell */
 .shell { display: flex; min-height: 100vh; }
 .side {
-  position: sticky; top: 0; height: 100vh; width: 7.5rem; flex: none; padding: 1.25rem 0;
+  position: sticky; top: 0; z-index: 50; /* sticky makes a stacking context: lift it so the bell panel opens above page cards */
+  height: 100vh; width: 7.5rem; flex: none; padding: 1.25rem 0;
   display: flex; flex-direction: column; align-items: stretch; gap: 1.25rem;
   background: var(--bg1); border-right: 1px solid var(--line);
 }
@@ -154,11 +155,6 @@ tr.me td { background: var(--accent-soft); font-weight: 500; }
 .bell { display: block; position: static; }
 .bell > button { position: relative; }
 .bell .badge { position: absolute; top: 2px; right: 14px; background: var(--bad); color: #fff; border-radius: 4px; padding: 0 6px; font-size: 0.7rem; line-height: 1.4; }
-.bell .panel { position: fixed; left: 8rem; bottom: 1rem; z-index: 20; width: 22rem; max-width: calc(100vw - 1rem); max-height: 70vh; overflow: auto; background: var(--bg1); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 0.75rem 1rem; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08); }
-.bell .panel ul { list-style: none; margin: 0; padding: 0; }
-.bell .panel li { border-bottom: 1px solid var(--line); padding: 0.5rem 0; }
-.bell .panel li:last-child { border-bottom: 0; }
-.bell .panel p { margin: 0.2rem 0; }
 
 footer.site { margin-top: 1rem; color: var(--muted); font-size: 0.8rem; text-align: center; }
 footer.site p { margin: 0.25rem 0; }
@@ -179,7 +175,6 @@ footer.site p { margin: 0.25rem 0; }
   .side-foot .bell, .side-foot .who { flex: 1; min-width: 0; }
   .side-foot .bell > button, .side .who button { padding: 0.5rem 0.1rem; font-size: 0.7rem; border-left: none; border-top: 2px solid transparent; }
   .whoname { display: none; }
-  .bell .panel { left: 0.5rem; right: 0.5rem; bottom: 4.5rem; width: auto; max-width: none; }
   .content { padding: 1rem 0.75rem 6rem; }
   .card, main > section:not(.play) { padding: 1.1rem; }
   main > section.play .card { padding: 1.1rem; }
@@ -330,3 +325,52 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
   to   { box-shadow: inset 0 0 90px 18px rgba(130, 170, 255, 0.55), inset 0 0 18px 3px rgba(62, 106, 225, 0.45); }
 }
 @media (prefers-reduced-motion: reduce) { .screen-glow.on { animation: none; } }
+
+/* bell panel controls: compact rows, not the sidebar's stacked tab buttons */
+
+/* ---- Notification panel (self-contained; overrides the sidebar's stacked-button styles) ---- */
+.side .bell .panel {
+  position: fixed; left: calc(7.5rem + 8px); bottom: 12px; z-index: 60;
+  width: 360px; max-width: calc(100vw - 16px); max-height: min(70vh, 560px);
+  display: flex; flex-direction: column; overflow: hidden; padding: 0;
+  background: #fff; color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(23, 26, 32, 0.14); overflow-wrap: normal; text-align: left;
+}
+.side .bell .panel:focus { outline: none; }
+.side .bell .phead { flex: none; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.side .bell .ptop { display: flex; align-items: center; gap: 8px; }
+.side .bell .ptop strong { font-size: 16px; font-weight: 500; white-space: nowrap; }
+.side .bell .count { font-size: 12px; font-weight: 500; line-height: 20px; padding: 0 8px; border-radius: 10px; background: rgba(62, 106, 225, 0.12); color: var(--accent); white-space: nowrap; }
+.side .bell .panel button.mark { margin-left: auto; padding: 4px 6px; min-height: 0; width: auto; background: none; border: 0; color: var(--accent); font-size: 13px; font-weight: 500; display: inline; white-space: nowrap; }
+.side .bell .panel button.mark:disabled { color: var(--faint); background: none; }
+.side .bell .pbody { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 8px; }
+.side .bell .empty { margin: 0; padding: 32px 16px; text-align: center; color: var(--muted); font-size: 14px; }
+.side .bell .day { position: sticky; top: 0; z-index: 1; margin: 0; padding: 12px 16px 6px; background: #fff; font-size: 11px; font-weight: 500; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+.side .bell .panel ul { list-style: none; margin: 0; padding: 0; }
+.side .bell .panel li { display: grid; grid-template-columns: 8px 1fr; gap: 12px; padding: 10px 16px; border: 0; border-top: 1px solid var(--line); }
+.side .bell .panel section > ul > li:first-child { border-top: 0; }
+.side .bell .panel li:hover, .side .bell .panel li:focus-visible { background: var(--surface); outline: none; }
+.side .bell .dot { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: transparent; }
+.side .bell .panel li.unread .dot { background: var(--accent); }
+.side .bell .nbody { min-width: 0; }
+.side .bell .panel p { margin: 0; }
+.side .bell .line { font-size: 14px; line-height: 20px; color: var(--text); }
+.side .bell .panel li.unread .line { font-weight: 500; }
+.side .bell .time { margin-top: 2px; font-size: 12px; line-height: 16px; color: var(--muted); }
+.side .bell .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.side .bell .acts:empty { display: none; }
+.side .bell .panel .acts button, .side .bell .panel .acts a {
+  display: inline-flex; flex-direction: row; align-items: center; gap: 6px; width: auto;
+  height: 28px; min-height: 28px; margin: 0; padding: 0 10px; border: 1px solid var(--line); border-left-width: 1px; border-top-width: 1px;
+  border-radius: 4px; background: #fff; color: var(--text); font-size: 13px; font-weight: 500; letter-spacing: 0; text-decoration: none; white-space: nowrap;
+}
+.side .bell .panel .acts button:hover:not(:disabled), .side .bell .panel .acts a:hover { background: var(--surface); }
+.side .bell .panel .acts .ico { width: 14px; height: 14px; }
+.side .bell .panel button.link { display: inline; width: auto; min-height: 0; height: auto; margin: 4px 0 0; padding: 0; border: 0; background: none; color: var(--accent); font-size: 12px; font-weight: 500; }
+.side .bell .sub { margin: 6px 0 0; padding: 0; }
+.side .bell .panel .sub li { display: block; padding: 2px 0; border: 0; font-size: 13px; color: var(--muted); }
+.side .bell .panel .sub li:hover { background: none; }
+@media (max-width: 719px) {
+  .side .bell .panel { left: 8px; right: 8px; bottom: 72px; width: auto; }
+}
+
