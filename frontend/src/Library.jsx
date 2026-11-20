@@ -131,6 +131,21 @@ function HowItWorks() {
   );
 }
 
+// Plain words for each failure, so players never see technical details.
+const FAILED_TEXT = {
+  too_few_questions: "The quizmaster couldn't write enough good questions this time. Try again",
+  ai_unavailable: 'The AI was unavailable. Try again later',
+  internal_error: 'Something went wrong while making this quiz. Try again',
+  interrupted: 'The server restarted while making this quiz. Try again',
+  budget_exhausted: 'The AI budget is used up for now',
+  scanned: 'This PDF is a scan with no text to read',
+  encrypted: 'This PDF is password-protected',
+  corrupt: "This file couldn't be read",
+  empty: 'This file has no text',
+  too_short: 'This document has too little text for a quiz',
+  too_many_pages: 'This PDF has too many pages',
+};
+
 // Failed quiz: reason plus retry (owner, retryable), "upload a different file", or owner-only hint.
 // A copy of a document already in the library links to that quiz instead.
 function Failed({ quiz, user, onRetried, onShow }) {
@@ -188,7 +203,7 @@ function Failed({ quiz, user, onRetried, onShow }) {
   return (
     <>
       <p className="status failed" title="This quiz cannot be played">Failed</p>
-      <p className="error">{(quiz.failure_reason || quiz.failure_code || 'unknown reason').replace(/\.+$/, '')}.</p>
+      <p className="error">{(FAILED_TEXT[quiz.failure_code] || quiz.failure_reason || 'Something went wrong').replace(/\.+$/, '')}.</p>
       {!owner && !(quiz.retryable && user) && <p className="meta">Only the uploader can retry.</p>}
       {!owner && quiz.retryable && user && !asked && (
         <p><Btn icon="retry" onClick={ask} disabled={busy}>{busy ? 'Sending...' : 'Ask owner to retry'}</Btn></p>

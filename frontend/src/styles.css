@@ -460,25 +460,6 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
 }
 .rank-line { margin: var(--s2) 0 var(--s3); font-size: var(--t4); }
 
-/* voice mode */
-.vm { position: fixed; inset: 0; z-index: 200; background: var(--bg1); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s4); padding: var(--s5); overflow-y: auto; text-align: center; }
-.vm-title { margin: 0; font-size: var(--t4); }
-.vm-orb { width: 250px; height: 250px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); border: 3px solid var(--line); transition: box-shadow 0.3s, border-color 0.3s; }
-.vm-orb.listening { border-color: var(--accent); animation: vm-pulse 1.4s ease-in-out infinite alternate; }
-.vm-orb.thinking { border-color: #6f8ff0; box-shadow: 0 0 36px rgba(62, 106, 225, 0.45); }
-.vm-orb.speaking { border-color: var(--ok); box-shadow: 0 0 20px rgba(46, 133, 64, 0.25); }
-@keyframes vm-pulse { from { box-shadow: 0 0 0 0 rgba(62, 106, 225, 0.35); } to { box-shadow: 0 0 0 18px rgba(62, 106, 225, 0.08); } }
-.vm-status { margin: 0; font-size: var(--t4); font-weight: 500; }
-.vm-caps { width: min(34rem, 100%); min-height: 6rem; }
-.vm-you { margin: 0 0 var(--s2); color: var(--muted); font-style: italic; }
-.vm-said { margin: 0; font-size: var(--t3); }
-.vm-actions { display: flex; align-items: center; gap: var(--s5); }
-.vm-mic { width: 72px; height: 72px; min-height: 72px; padding: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; }
-.vm-mic.on { background: var(--accent-hover); }
-.vm button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
-.vm .ghost { min-height: 44px; border: 1px solid var(--line); }
-@media (prefers-reduced-motion: reduce) { .vm-orb.listening { animation: none; box-shadow: 0 0 0 10px rgba(62, 106, 225, 0.2); } }
-@media (max-width: 719px) { .vm-orb { width: 220px; height: 220px; } }
 
 /* missed questions, explained on tap */
 .chat-missed { list-style: none; margin: 0 0 var(--s3); padding: 0; display: grid; gap: var(--s2); }

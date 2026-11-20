@@ -351,3 +351,7 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - UI: the "Explain Q1" chips are replaced by a list of the missed questions with their text (tap to explain); "How did I do?" names the questions too.
 - Verified: 250 backend tests; chat, voice-mode and History browser suites.
 
+## 2026-11-20T21:53Z - main session: remove Talk voice mode; plain failure messages
+- User decision: the hands-free "Talk" voice mode is removed for now (the text chat, the mic button and the missed-questions list stay). Kept in history at 1d82d5b if wanted back.
+- Failed quizzes no longer show technical details such as "Only 0 questions passed validation (need 5)": the generator says "The quizmaster couldn't write enough good questions this time. Try again." (the count goes to the server log) and the library maps every failure code to plain words, which also fixes quizzes that failed earlier with the old text.
+

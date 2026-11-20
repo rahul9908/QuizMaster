@@ -229,8 +229,9 @@ def _live(quiz_id: str, doc: Doc, filename: str | None = None, phase: str = "mak
         if len(questions) >= MIN_Q:
             break
     if len(questions) < MIN_Q:
+        log.warning("quiz %s: only %d questions passed validation (need %d)", quiz_id, len(questions), MIN_Q)
         raise QuizGenerationError("too_few_questions",
-                                  f"Only {len(questions)} questions passed validation (need {MIN_Q}).")
+                                  "The quizmaster couldn't write enough good questions this time. Try again.")
     questions = questions[:MAX_Q]
     place_answers(questions, random.SystemRandom())
     title = ""
