@@ -1,4 +1,4 @@
-FROM python:3.12-slim
+FROM python:3.12.16-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 
@@ -14,4 +14,6 @@ COPY --chown=app:app pytest.ini .
 USER app
 EXPOSE 8000
 # Proxy headers are handled by the app (TRUSTED_PROXIES), not uvicorn.
-CMD ["uvicorn", "--factory", "app.main:create_app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--no-server-header"]
+# One process on purpose: SQLite, the in-memory rate limiter and the generation queue live in it.
+# --limit-concurrency answers 503 instead of piling up when overloaded; graceful shutdown lets requests finish.
+CMD ["uvicorn", "--factory", "app.main:create_app", "--host", "0.0.0.0", "--port", "8000", "--no-proxy-headers", "--no-server-header",      "--limit-concurrency", "200", "--timeout-keep-alive", "5", "--timeout-graceful-shutdown", "15"]

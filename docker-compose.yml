@@ -1,3 +1,11 @@
+# Two containers: nginx (serves the React app, proxies /api) and the FastAPI backend (SQLite on a named volume).
+# Only port 8080 is published. Limits keep one bad request or a flood from taking the machine down.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"   # rotate container logs so they can't fill the disk
+    max-file: "3"
+
 services:
   backend:
     build: ./backend
@@ -17,7 +25,15 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 20s
     restart: unless-stopped
+    stop_grace_period: 20s     # let in-flight requests finish; unfinished generations are marked "interrupted" on start
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 256
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    logging: *logging
 
   frontend:
     build: ./frontend
@@ -26,7 +42,18 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
     restart: unless-stopped
+    mem_limit: 128m
+    cpus: 1
+    pids_limit: 64
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    logging: *logging
 
 volumes:
   quizmaster-data:

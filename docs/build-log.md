@@ -355,3 +355,11 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - User decision: the hands-free "Talk" voice mode is removed for now (the text chat, the mic button and the missed-questions list stay). Kept in history at 1d82d5b if wanted back.
 - Failed quizzes no longer show technical details such as "Only 0 questions passed validation (need 5)": the generator says "The quizmaster couldn't write enough good questions this time. Try again." (the count goes to the server log) and the library maps every failure code to plain words, which also fixes quizzes that failed earlier with the old text.
 
+## 2026-11-20T22:00Z - main session: infrastructure hardening and README
+- Compose: memory/CPU/process limits per container (backend 1 GB, 2 CPUs, 256 processes; nginx 128 MB), rotated json logs (3 x 10 MB), no-new-privileges and all Linux capabilities dropped, a frontend health check, a 20 s stop grace period. Python pinned to 3.12.16.
+- Backend: uvicorn `--limit-concurrency 200` (503 instead of piling up), short keep-alive, graceful shutdown. Still one process on purpose (SQLite, in-memory limits, generation queue).
+- nginx: per-IP flood guard (20 r/s, burst 40) answering with the backend's JSON error shape, gzip for assets.
+- Removed two empty stray folders (`backend/app;C`, `backend/tests;C`) left by a Windows path mix-up in a Docker command.
+- README written: run steps, how it holds up, and the required notes (decisions and cuts, cost from the ledger, 1,000 players, Google Cloud). "How I built it" and "one thing the AI got wrong" are left for the user to write, with facts listed in comments.
+- Verified: flood of 400 requests from one IP (47 served, 353 clean 429s, no 5xx, healthy after); backend restart mid-use (healthy in 2 s, data kept, proxy reconnected); fresh copy with `.env` from the example following the README: healthy, 21/21 end-to-end checks, 250 tests in the container.
+

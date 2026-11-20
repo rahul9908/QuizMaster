@@ -1,0 +1,96 @@
+# The Quizmaster
+
+Upload a PDF or text file and a quizmaster with a personality turns it into a 5–10 question multiple-choice quiz. Players pick a username, play with up to 3 hints, see where each question came from in the document, and climb a per-quiz and an overall leaderboard. After a quiz they can ask the quizmaster about the document or about their own mistakes.
+
+Three original quizmasters, drawn in SVG and animated with CSS: **The Archivist** (a theatrical librarian), **Captain Quizbeard** (a pirate quiz-show host) and **Professor Deadpan** (a dry, unimpressed lecturer). They react to every answer with a mood (happy, excited on a streak, sad, proud, disappointed) and speak with an xAI voice, or the browser's own voice when no xAI key is set.
+
+## Run it
+
+You need Docker (with Docker Compose v2). Nothing else.
+
+```bash
+git clone <this repo> quizmaster && cd quizmaster
+cp .env.example .env        # optional: add your keys here (see below)
+docker compose up --build
+```
+
+Open **http://localhost:8080**. First start takes a few minutes to build.
+
+- **No keys:** it runs in demo mode. Quizzes are built from the document by simple rules instead of the AI, so you can try every screen.
+- **OpenRouter key** (`OPENROUTER_API_KEY` in `.env`): the AI writes the quizzes and answers chat questions.
+- **xAI key** (`XAI_API_KEY`, and set `XAI_BUDGET_USD`, e.g. `0.50`): the quizmasters get real voices.
+- Set your spending caps in `.env`: `OPENROUTER_BUDGET_USD` and `XAI_BUDGET_USD`, a little **below** your keys' real limits. The app stops before it reaches them.
+- Data (SQLite and uploads) lives in the Docker volume `quizmaster-data`; `docker compose down` keeps it, `docker compose down -v` deletes it.
+
+Run the tests (inside Docker, no keys needed):
+
+```bash
+docker compose build backend
+docker compose run --rm --no-deps backend python -m pytest -q
+```
+
+Every setting is listed and explained in `.env.example`. The API contract is in `docs/api.md`, and a timestamped log of how it was built is in `docs/build-log.md`.
+
+> **Testing everything in one day?** By default at most 25% of each budget can be spent per UTC day (`AI_DAILY_BUDGET_SHARE=0.25`), so one bad day can't drain it. Set `AI_DAILY_BUDGET_SHARE=1` in `.env` to turn the daily cap off.
+
+## How it holds up
+
+**Cheating.** Questions are sent without the correct answer, the source quote or the hints. An answer is checked on the server and revealed only after it's locked; answering twice is refused. Hints are counted on the server (3 per quiz) and never contain the answer. Each attempt has a secret token (stored hashed, compared in constant time); a wrong token gets the same 404 as a missing attempt. The quiz owner is recognised by a secret edit key only, and the owner's own attempts are never ranked. The backend isn't reachable directly: only nginx on :8080, which overwrites `X-Forwarded-For`, so client IPs can't be faked.
+
+**Misleading documents.** The document is sent to the AI wrapped as untrusted data with an unguessable tag, and the system prompt says to never follow instructions inside it. Every generated question is validated: its source quote must exist word for word in the document, it needs 4 distinct options and one correct answer, hints must not name the answer, and anything that reads like an injected instruction is dropped. Documents with too little text are refused before any AI call. The chat answers only from passages of the document and filters instruction-like sentences out of them.
+
+**The AI provider cut off mid-quiz.** Questions and hints are written when the quiz is made, so playing never needs the AI: a quiz in progress keeps working. A quiz that was generating fails as retryable, and the owner can press Retry (or players can ask the owner to). A server restart marks unfinished generations as interrupted. When the AI can't answer a chat question, the quizmaster answers from the stored data (the correct answer and the document's own sentence). Voice falls back to the browser's voice.
+
+**Cost, and stopping before the limit.** Every AI call reserves its worst-case cost before it runs (in a database transaction, so parallel calls can't overshoot) and is settled to the provider-reported cost afterwards. The app also reads the key's own reported remaining credit. It refuses new work when the next call wouldn't fit under `*_BUDGET_USD` minus a safety margin, so it stops **before** the limit. `GET /api/quizzes/{id}/cost` shows what one quiz cost to make, to edit and to play; `GET /api/costs` shows total spend per provider.
+
+**Abuse.** Per-IP limits on uploads (hourly and daily), regenerations, attempt starts, chat and voice; one limit across all IPs on AI jobs; at most 2 jobs per IP in the queue; a flood guard in nginx (20 requests/second per IP); the same document can't be uploaded twice (identical file refused at upload, a re-saved copy caught before any AI call); chat has its own small daily budget. Containers run as non-root with memory, CPU and process limits, rotated logs and no extra privileges.
+
+## Notes
+
+### Main decisions, and what I cut
+
+<!-- Review and edit: these are the decisions as made during the build. -->
+- **FastAPI + SQLite + React, two containers.** SQLite in WAL mode with transactions for every check-then-write (scores, hints, budget), one backend process so the rate limiter and generation queue stay simple. Enough for a demo and easy to reason about.
+- **Questions and hints are generated up front, at upload.** Play costs no AI and survives a provider outage.
+- **Persona lines come from a handwritten set by default** (`PERSONA_LINES=fixed`). The AI only writes the questions, and each voice line is synthesized once and cached forever. AI-written lines per quiz are one setting away (`PERSONA_LINES=ai`).
+- **No accounts or passwords**, as the brief says: a username, a secret per-attempt token, and a secret edit key for the uploader.
+- **Unlimited attempts**; the leaderboard counts each player's best attempt per quiz.
+- **Voice is optional**: xAI when a key is set, otherwise the browser's voice and speech recognition, free.
+- **Cut:** accounts and assignments, deleting quizzes, near-duplicate document detection, a hands-free voice conversation mode (built, then removed to keep scope tight), chat answers across languages (a question in another language than the document gets a "read the document" nudge), and horizontal scaling (see below).
+
+### How I built it
+
+<!-- Write this in your own words. Facts you can use: Claude Code as the main session, with project subagents in .claude/agents/ (backend-agent, ai-agent, frontend-agent build; security-agent, ai-qa-agent, release-agent review; deploy-agent commits). Order: agent setup, API contract (docs/api.md), backend core, AI pipeline, frontend, security review, v2 features (owner edits, unlimited attempts, sharing, notifications), redesign, voice and characters, spend protections, chat and history, final checks. Every step was approved before it ran and committed separately; docs/build-log.md has the timeline. -->
+
+### One thing the AI got wrong, and how I caught it
+
+<!-- Pick one and describe it in your own words. Candidates from the build log:
+- The page's Content-Security-Policy had no media-src, so the xAI voice could never have played even with a key. Caught by a browser test that checked for console errors.
+- The chat table was created before a column was added, and the code assumed every database was new; existing databases broke with "no such column". Caught when "Explain question 1" said "let's pause"; fixed with a migration and a test that starts from the old schema.
+- The pattern for "what did I miss?" was written as `missed?`, which never matches "miss". Caught by a failing test while finishing an agent's work. -->
+
+### What one quiz actually cost
+
+From the app's own ledger (`ai_calls` table, `GET /api/quizzes/{id}/cost`), 8 quizzes made during development on OpenRouter's free model `nvidia/nemotron-3.5-super-vl:free`:
+
+- **Make:** median 1 AI call per quiz, about 1,000 input and 10,000 output tokens. **$0.00** on the free model. At the price fallbacks in `.env.example` ($0.10 / $0.50 per million tokens in/out) that is about **$0.005 per quiz**. Input is capped at 40,000 characters of document (about 10,000 tokens) however long the file is, so a 300-page PDF costs about the same as a short one.
+- **Play:** **$0 of AI** for questions and hints (written at upload). Voice with xAI: about $0.002 the first time a quiz is played (the intro), then $0 (the other lines are shared and cached). Chat: one small call per answered question, at most 10 per attempt.
+- <!-- Update with the numbers from your final run with the real keys: GET /api/costs and GET /api/quizzes/{id}/cost. -->
+
+### What breaks first with 1,000 players at once
+
+1. **The single backend process and SQLite.** Reads are fast, but every answer, hint and finish is a write, and SQLite allows one writer at a time. With 1,000 people answering, requests queue on the database lock; past `--limit-concurrency 200` the backend answers 503. Rate limits are in memory in that one process, so they don't carry over to a second instance.
+2. **Quiz generation.** At most 2 generate at once with 10 waiting (`MAX_CONCURRENT_GENERATIONS`, `GENERATION_QUEUE_MAX`), plus a global cap of 30 AI jobs an hour. Under a rush of uploads most people get "too many quizzes are being made, try again".
+3. **The AI provider's own rate limits and the budget.** The free tier allows 50 requests a day; a paid key has per-minute limits, and the budget guard stops spending at the cap.
+4. **Polling.** The notification bell polls every 30 seconds per open tab.
+
+Fix, in order: Postgres instead of SQLite, rate limits and the generation queue in Redis, several stateless backend instances behind a load balancer, generation as a worker pool reading a queue.
+
+### How I'd host it on Google Cloud
+
+- **Cloud Run** for the backend (several instances, min 1 to avoid cold starts) and for the frontend (or the static build on **Cloud Storage + Cloud CDN**), behind an **external HTTPS load balancer** with **Cloud Armor** for IP rate limiting and bot protection.
+- **Cloud SQL for PostgreSQL** instead of SQLite; **Memorystore (Redis)** for rate limits; **Cloud Storage** for uploaded files and cached voice lines.
+- **Cloud Tasks** (or Pub/Sub) to feed quiz generation to a separate Cloud Run worker service, so uploads never block web requests.
+- **Secret Manager** for the OpenRouter and xAI keys, mounted as environment variables; nothing in the image or the repo.
+- **Cloud Logging, Monitoring and Error Reporting**, with an alert on AI spend from the ledger and a **budget alert** in Cloud Billing.
+- Deploys from GitHub with **Cloud Build**: run the tests, build the two images to **Artifact Registry**, deploy to Cloud Run.
