@@ -189,6 +189,7 @@ export default function Play({ attemptId, onFinished, onLeave }) {
           <div className="actions">
             <Btn type="submit" variant="primary" icon="check" disabled={selected === null || !!busy}
               title={selected === null ? 'Select an answer first' : 'Enter'}>{busy === 'answer' ? 'Checking...' : 'Submit'} <kbd aria-hidden="true">Enter</kbd></Btn>
+            {att.attempt_number > 1 && <p className="meta">Practice round: not ranked, no hints. Your first attempt is the one that counts.</p>}
             {att.hints_total > 0 && (
               <Btn icon="hint" onClick={() => hint(q)} disabled={!!busy || att.hints_remaining <= 0}
                 title={att.hints_remaining <= 0 ? 'No hints left' : 'Press H'}

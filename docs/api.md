@@ -90,7 +90,7 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 | `ATTEMPT_START_RATE_LIMIT` | `60/hour` | Attempt starts (`POST /quizzes/{id}/attempts`) per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "attempt_starts"` |
 | `MAX_CONCURRENT_GENERATIONS` | `2` | Quizzes generating at once |
 | `GENERATION_QUEUE_MAX` | `10` | Waiting uploads beyond that; more → 429 `GENERATION_QUEUE_FULL` |
-| `HINTS_PER_QUIZ` | `3` | Default hints per attempt for new quizzes (owner can change per quiz, 0..5) |
+| `HINTS_PER_QUIZ` | `3` | Default hints per player for new quizzes (owner can lower it per quiz, 0..3). Only a player's first attempt gets hints; practice attempts get none |
 | `RETRY_REQUEST_RATE_LIMIT` | `20/hour` | `POST .../retry-requests` per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "retry_requests"` |
 | `NOTIFICATIONS_RATE_LIMIT` | `1200/hour` | `POST /api/notifications/query` per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "notifications"` |
 | `REGENERATIONS_PER_IP` | `10/hour` | Owner regenerations per client IP across all quizzes; more -> 429 `RATE_LIMITED`, `details.limit: "regenerations_ip"` |
@@ -345,7 +345,7 @@ Per-quiz board. Query: `limit` (1-100, default 50). One row per attempt that has
     "hints_used": 0, "finished_at": "...", "quiz_version": 1, "counts_for_leaderboard": false }
 ] }
 ```
-Order: `correct` desc, `hints_used` asc, `finished_at` asc (`finished_at` is `null` for unfinished attempts, which sort after finished ones on a full tie). Rows tied on all three share a rank. Uploader attempts (`counts_for_leaderboard: false`) are shown with `rank: null`, listed after ranked rows. Rows keep their own `total`; rank is by `correct`, so if an edit changed the question count, totals can differ between rows (shown per row). Errors: 404 `QUIZ_NOT_FOUND`.
+Order: `correct` desc, `hints_used` asc, `finished_at` asc (`finished_at` is `null` for unfinished attempts, which sort after finished ones on a full tie). Rows tied on all three share a rank. Only each player's **first** attempt at a quiz is ranked (the answers are shown after each question, so a replay could be perfect); later attempts are practice and don't appear here (they're in the player's history with `counts_for_leaderboard: false`). Uploader attempts (`counts_for_leaderboard: false`) are shown with `rank: null`, listed after ranked rows. Rows keep their own `total`; rank is by `correct`, so if an edit changed the question count, totals can differ between rows (shown per row). Errors: 404 `QUIZ_NOT_FOUND`.
 
 ### GET /api/leaderboard
 Overall board; scores follow the username across quizzes. Query: `limit` (1-100, default 50).
@@ -372,7 +372,7 @@ All need header `X-Edit-Key`; wrong/missing -> 404 `QUIZ_NOT_FOUND`. The quiz mu
 Current version only. Together with the owner endpoints below, the only place answers are returned before a player answers, and only to the key holder.
 
 ### PATCH /api/quizzes/{quiz_id}/settings
-Owner only (`X-Edit-Key`). Body `{ "hints_per_attempt": 0..5 }` (integer; anything else is 422 `VALIDATION_ERROR`).
+Owner only (`X-Edit-Key`). Body `{ "hints_per_attempt": 0..3 }` (integer; anything else is 422 `VALIDATION_ERROR`).
 ```json
 200 { "quiz_id": "q_8f3a", "hints_per_attempt": 2 }
 ```

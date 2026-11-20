@@ -347,6 +347,7 @@ class PlayerAttempt(BaseModel):
     attempt_number: int
     display_name: str
     counts_for_leaderboard: bool
+    is_uploader: bool = False  # the player's own quiz (not ranked); otherwise not counted = practice
     quiz_id: str
     quiz_title: str
     correct: int
@@ -450,7 +451,7 @@ class ChatOut(BaseModel):
 
 
 class SettingsIn(BaseModel):
-    hints_per_attempt: StrictInt = Field(ge=0, le=5)
+    hints_per_attempt: StrictInt = Field(ge=0, le=3)  # the brief: up to 3 hints per quiz
 
 
 class SettingsOut(BaseModel):
@@ -664,21 +665,23 @@ def attempt_rows(conn, where: str = "", args: tuple = ()) -> list:
     return conn.execute(ATTEMPT_ROWS + where, args).fetchall()
 
 
-def best_per_quiz(rows) -> dict:
-    """{(player_id, quiz_id): best counted attempt}: most correct, then fewest hints, then earliest."""
-    best = {}
-    for r in sorted((r for r in rows if not r["is_uploader"]), key=lambda r: r["started_at"]):
-        k = (r["player_id"], r["quiz_id"])
-        if k not in best or (r["correct"], -r["hints_used"]) > (best[k]["correct"], -best[k]["hints_used"]):
-            best[k] = r
-    return best
+def ranked(r) -> bool:
+    """Only a player's first attempt at a quiz is ranked; later ones are practice. The answers are shown after
+    each question, so counting the best attempt would let anyone replay for a perfect score. The first attempt
+    *started* counts (finished or not), so abandoning a peek and starting over doesn't help either."""
+    return not r["is_uploader"] and r["attempt_number"] == 1
+
+
+def first_per_quiz(rows) -> dict:
+    """{(player_id, quiz_id): the ranked attempt}."""
+    return {(r["player_id"], r["quiz_id"]): r for r in rows if ranked(r)}
 
 
 def totals(rows) -> dict:
     """player_id -> overall figures. ponytail: computed in Python over all attempts; fine at this
     scale, move to SQL window functions if attempts reach the hundreds of thousands."""
     out = {}
-    for (pid, _), r in best_per_quiz(rows).items():
+    for (pid, _), r in first_per_quiz(rows).items():
         t = out.setdefault(pid, {"username": r["username"], "total_correct": 0, "quizzes_played": 0, "attempts": 0})
         t["total_correct"] += r["correct"]
         t["quizzes_played"] += 1
@@ -697,7 +700,7 @@ def get_player(username: str, conn=Depends(get_db)):
     rows = attempt_rows(conn, " WHERE a.player_id=?", (player["id"],))
     t = totals(rows).get(player["id"], {"total_correct": 0, "quizzes_played": 0})
     attempts = [{**dict(r), "display_name": display_name(name, r["attempt_number"]),
-                 "finished": r["finished_at"] is not None, "counts_for_leaderboard": not r["is_uploader"]}
+                 "finished": r["finished_at"] is not None, "counts_for_leaderboard": ranked(r)}
                 for r in sorted(rows, key=lambda r: (r["started_at"], r["attempt_number"]), reverse=True)]
     return {"username": name, "total_correct": t["total_correct"], "quizzes_played": t["quizzes_played"],
             "attempts": attempts}
@@ -841,11 +844,14 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
         number = conn.execute("SELECT COALESCE(MAX(attempt_number), 0) + 1 FROM attempts "
                               "WHERE player_id=? AND quiz_id=?", (player["id"], quiz_id)).fetchone()[0]
         is_uploader = key_matches(quiz["edit_key_hash"], edit_key)  # wrong key: silently ignored
+        # "Up to 3 hints per quiz": the first attempt gets the quiz's hints (never more than 3); practice
+        # attempts get none (the answers were already shown in the first one).
+        hints = min(3, quiz["hints_per_attempt"]) if number == 1 else 0
         conn.execute(
             "INSERT INTO attempts (id, player_id, quiz_id, quizmaster_id, token_hash, client_ip, "
             "hints_total, started_at, attempt_number, quiz_version, is_uploader) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (attempt_id, player["id"], quiz_id, persona_id, hash_token(token), ip,
-             quiz["hints_per_attempt"], db.now(), number, quiz["version"], int(is_uploader)))
+             hints, db.now(), number, quiz["version"], int(is_uploader)))
         questions = conn.execute("SELECT * FROM questions WHERE quiz_id=? AND superseded=0 ORDER BY number",
                                  (quiz_id,)).fetchall()
         conn.executemany("INSERT INTO attempt_questions (attempt_id, question_id) VALUES (?,?)",
@@ -856,7 +862,7 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
         "attempt_number": number, "display_name": display_name(name, number), "quiz_version": quiz["version"],
         "quizmaster": {"id": persona_id, "name": meta["name"],
                        "intro": persona_lines(conn, quiz_id, persona_id)["intro"]},
-        "hints_total": quiz["hints_per_attempt"], "hints_remaining": quiz["hints_per_attempt"],
+        "hints_total": hints, "hints_remaining": hints,
         "questions": [question_out(q) for q in questions],
     }
 
@@ -991,7 +997,7 @@ def quiz_leaderboard(quiz_id: str, limit: int = Query(50, ge=1, le=100), conn=De
     # unfinished sorts after finished on a full tie; each row keeps its own total (edits can change it)
     def key(r):
         return (-r["correct"], r["hints_used"], r["finished_at"] is None, r["finished_at"] or "")
-    counted = sorted((r for r in rows if not r["is_uploader"]), key=key)
+    counted = sorted((r for r in rows if ranked(r)), key=key)  # one row per player: their first attempt
     owners = sorted((r for r in rows if r["is_uploader"]), key=key)
     entries = [{**dict(r), "display_name": display_name(r["username"], r["attempt_number"]),
                 "finished_at": r["finished_at"], "counts_for_leaderboard": True, "_k": key(r)} for r in counted]

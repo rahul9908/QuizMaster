@@ -256,8 +256,8 @@ function HintSetting({ quiz, quizId, editKey, onSaved }) {
   }
   return (
     <form onSubmit={save} className="card">
-      <label htmlFor="hpa">Hints per attempt (0-5)</label>
-      <input id="hpa" type="number" min="0" max="5" step="1" value={val} onChange={(e) => setVal(e.target.value)} required />{' '}
+      <label htmlFor="hpa">Hints per player (0-3)</label>
+      <input id="hpa" type="number" min="0" max="3" step="1" value={val} onChange={(e) => setVal(e.target.value)} required />{' '}
       <Btn type="submit" icon="check" disabled={busy}>{busy ? 'Saving...' : 'Save'}</Btn>
       <p className="meta">New attempts only.</p>
       {ok && <p className="ok" aria-live="polite">{ok}</p>}

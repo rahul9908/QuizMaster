@@ -35,7 +35,7 @@ Every setting is listed and explained in `.env.example`. The API contract is in 
 
 ## How it holds up
 
-**Cheating.** Questions are sent without the correct answer, the source quote or the hints. An answer is checked on the server and revealed only after it's locked; answering twice is refused. Hints are counted on the server (3 per quiz) and never contain the answer. Each attempt has a secret token (stored hashed, compared in constant time); a wrong token gets the same 404 as a missing attempt. The quiz owner is recognised by a secret edit key only, and the owner's own attempts are never ranked. The backend isn't reachable directly: only nginx on :8080, which overwrites `X-Forwarded-For`, so client IPs can't be faked.
+**Cheating.** Questions are sent without the correct answer, the source quote or the hints. An answer is checked on the server and revealed only after it's locked; answering twice is refused. Hints are counted on the server (at most 3 per player per quiz, on the first attempt only) and never contain the answer. Only the first attempt at a quiz is ranked, so replaying after seeing the answers doesn't help. Each attempt has a secret token (stored hashed, compared in constant time); a wrong token gets the same 404 as a missing attempt. The quiz owner is recognised by a secret edit key only, and the owner's own attempts are never ranked. The backend isn't reachable directly: only nginx on :8080, which overwrites `X-Forwarded-For`, so client IPs can't be faked.
 
 **Misleading documents.** The document is sent to the AI wrapped as untrusted data with an unguessable tag, and the system prompt says to never follow instructions inside it. Every generated question is validated: its source quote must exist word for word in the document, it needs 4 distinct options and one correct answer, hints must not name the answer, and anything that reads like an injected instruction is dropped. Documents with too little text are refused before any AI call. The chat answers only from passages of the document and filters instruction-like sentences out of them.
 
@@ -54,7 +54,7 @@ Every setting is listed and explained in `.env.example`. The API contract is in 
 - **Questions and hints are generated up front, at upload.** Play costs no AI and survives a provider outage.
 - **Persona lines come from a handwritten set by default** (`PERSONA_LINES=fixed`). The AI only writes the questions, and each voice line is synthesized once and cached forever. AI-written lines per quiz are one setting away (`PERSONA_LINES=ai`).
 - **No accounts or passwords**, as the brief says: a username, a secret per-attempt token, and a secret edit key for the uploader.
-- **Unlimited attempts**; the leaderboard counts each player's best attempt per quiz.
+- **Unlimited attempts, but only the first counts.** The correct answer is shown after each question (so players learn), which would make any replay perfect. So only a player's first attempt at a quiz is ranked and gets the hints (at most 3); later attempts are practice.
 - **Voice is optional**: xAI when a key is set, otherwise the browser's voice and speech recognition, free.
 - **Cut:** accounts and assignments, deleting quizzes, near-duplicate document detection, a hands-free voice conversation mode (built, then removed to keep scope tight), chat answers across languages (a question in another language than the document gets a "read the document" nudge), and horizontal scaling (see below).
 

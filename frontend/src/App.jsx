@@ -238,7 +238,7 @@ function Leaderboard({ user, quizId, onSelect }) {
         {!known && !qErr && quizzes.length > 0 && <option value={quizId}>Selected quiz</option>}
       </select>
       <Err error={qErr} />
-      {!quizId && <p className="meta">Best attempt per quiz. <Tip text="Total correct answers across all quizzes, counting your best attempt per quiz. Uploaders of a quiz are not ranked on it." /></p>}
+      {!quizId && <p className="meta">First attempt per quiz. <Tip text="Total correct answers across all quizzes, counting each player's first attempt at each quiz. Later attempts are practice. Uploaders of a quiz are not ranked on it." /></p>}
       <Err error={err} />
       {!data && !err && <Skel rows={4} label="Loading leaderboard" />}
       {data && data.entries.length === 0 && <p className="meta">{quizId ? 'No attempts yet.' : 'No scores yet.'} Play a quiz to get on the board.</p>}
@@ -290,7 +290,9 @@ function History({ user, onPlay, onBoard }) {
                     <tr key={a.attempt_id}>
                       <td>
                         {a.quiz_title}
-                        {a.counts_for_leaderboard === false && <small title="Your own upload"> (not ranked)</small>}
+                        {a.counts_for_leaderboard === false && (a.is_uploader
+                          ? <small title="Your own upload"> (your quiz, not ranked)</small>
+                          : <small title="Only your first attempt at a quiz is ranked"> (practice)</small>)}
                       </td>
                       <td>{a.display_name || a.attempt_number}</td>
                       <td>{a.correct} / {a.total}</td>
@@ -339,7 +341,8 @@ function RankLine({ entries, mine }) {
   const row = entries.find((e) => e.display_name === mine);
   const n = entries.filter((e) => e.counts_for_leaderboard).length;
   let t;
-  if (!row) t = entries.length >= 50 ? 'Your attempt is not in the top 50 shown.' : '';
+  if (!row) t = / \(\d+\)$/.test(mine || '') ? 'Practice attempt: only your first attempt is ranked.'
+    : entries.length >= 50 ? 'Your attempt is not in the top 50 shown.' : '';
   else if (!row.counts_for_leaderboard) t = 'Your own quiz: not ranked';
   else t = `Your rank: #${row.rank} of ${n}${entries.length >= 50 ? '+' : ''}`;
   return t ? <p className="rank-line"><strong>{t}</strong></p> : null;

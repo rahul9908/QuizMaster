@@ -374,3 +374,8 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Open (user decision): a player can play once, see the correct answers, then replay for a perfect score that the best-attempt leaderboard counts.
 - Verified: 253 backend tests; attack suite on a fresh copy; cut-off and key-limit scenarios.
 
+## 2026-11-20T23:31Z - main session: only the first attempt counts; at most 3 hints per quiz
+- User chose Option A against the replay cheat (play once, see the answers, replay for a perfect score that the best-attempt board counted). Now only a player's first attempt at a quiz is ranked; the first *started* attempt, so peeking and abandoning doesn't help. Later attempts are practice: in History marked "(practice)", not on the boards, no hints.
+- Brief check found two gaps in "up to 3 hints per quiz": the owner could set up to 5, and every attempt got fresh hints. Now the setting is 0-3 and only the first attempt gets hints. The start response also reported the quiz's setting instead of the attempt's real allowance; fixed.
+- Verified: 254 tests (new: first-attempt-only ranking, hints per player per quiz); a fresh copy checked against the brief's points 01-04 end to end (1-page and 250-page PDFs, text, shared library, 5-10 questions with sources, scores following the username, overall board, 3 hints then refused, hints never naming the answer, a perfect replay not changing the ranking); chat, History and voice browser suites.
+

@@ -59,7 +59,7 @@ def load_settings() -> Settings:
         attempt_start_rate=parse_rate(env("ATTEMPT_START_RATE_LIMIT", "60/hour")),
         max_concurrent_generations=max(1, int(env("MAX_CONCURRENT_GENERATIONS", "2"))),
         generation_queue_max=max(0, int(env("GENERATION_QUEUE_MAX", "10"))),
-        hints_per_quiz=int(env("HINTS_PER_QUIZ", "3")),
+        hints_per_quiz=min(3, max(0, int(env("HINTS_PER_QUIZ", "3")))),
         regen_rate=parse_rate(env("REGENERATIONS_PER_QUIZ", "10/hour")),
         regen_ip_rate=parse_rate(env("REGENERATIONS_PER_IP", "10/hour")),
         retry_request_rate=parse_rate(env("RETRY_REQUEST_RATE_LIMIT", "20/hour")),

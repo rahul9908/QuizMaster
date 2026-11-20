@@ -224,7 +224,7 @@ function PlayButton({ quiz, user, onPlay, onStart }) {
   return (
     <>
       {local && <Btn variant="primary" icon="play" onClick={() => onPlay(local)}>Resume</Btn>}
-      <Btn variant={local ? undefined : 'primary'} icon={local ? 'retry' : 'play'} onClick={onStart} title={local ? 'Start a new attempt' : undefined}>{local ? 'New' : 'Play'}</Btn>
+      <Btn variant={local ? undefined : 'primary'} icon={local ? 'retry' : 'play'} onClick={onStart} title={local ? 'Start a practice attempt (only your first attempt is ranked)' : undefined}>{local ? 'New' : 'Play'}</Btn>
     </>
   );
 }

@@ -138,22 +138,26 @@ def test_uploader_detection(client):
     same_ip = start(client, qid, "ownerip", ip="testclient")  # same IP as the uploader, no key: counts
     assert keyed.status_code == wrong.status_code == same_ip.status_code == 201
     flags = {a["display_name"]: a["counts_for_leaderboard"] for a in client.get("/api/players/ownerkey").json()["attempts"]}
-    assert flags == {"ownerkey": True, "ownerkey (2)": False, "ownerkey (3)": True}  # wrong key ignored
+    assert flags == {"ownerkey": True, "ownerkey (2)": False, "ownerkey (3)": False}  # owner's, then practice
     assert client.get("/api/players/ownerip").json()["attempts"][0]["counts_for_leaderboard"] is True
 
 
 # ------------------------------------------------------------ boards
 
-def test_overall_best_per_quiz_not_farmable(client):
+def test_only_the_first_attempt_counts(client):
+    """Answers are shown after each question, so a replay could be perfect: only the first attempt is ranked."""
     q1, q2 = ready_quiz(client), ready_quiz(client)
-    for _ in range(5):
-        play(client, q1, "farmer", 2)           # five replays at 2 correct
-    play(client, q1, "farmer", 3)               # improving raises the total by 1 only
+    play(client, q1, "farmer", 2)               # first attempt: 2 correct, this is what counts
+    for _ in range(4):
+        play(client, q1, "farmer", 5)           # perfect replays are practice
     play(client, q2, "farmer", 1)
     e = client.get("/api/leaderboard").json()["entries"][0]
-    assert (e["username"], e["total_correct"], e["quizzes_played"], e["attempts"]) == ("farmer", 4, 2, 7)
+    assert (e["username"], e["total_correct"], e["quizzes_played"], e["attempts"]) == ("farmer", 3, 2, 6)
     p = client.get("/api/players/farmer").json()
-    assert (p["total_correct"], p["quizzes_played"]) == (4, 2)
+    assert (p["total_correct"], p["quizzes_played"]) == (3, 2)
+    assert [a["counts_for_leaderboard"] for a in p["attempts"]].count(True) == 2
+    board = client.get(f"/api/quizzes/{q1}/leaderboard").json()["entries"]
+    assert [(e["display_name"], e["correct"]) for e in board] == [("farmer", 2)]
 
 
 def test_overall_best_prefers_fewer_hints_and_skips_uploader(client):
@@ -177,7 +181,7 @@ def test_quiz_leaderboard_ranks_ties_uploader_and_hidden(client):
     own = play(client, qid, "boss", 5, key=owner(client)["X-Edit-Key"])  # uploader: listed, rank null, last
     entries = client.get(f"/api/quizzes/{qid}/leaderboard").json()["entries"]
     got = [(e["rank"], e["display_name"]) for e in entries]
-    assert got == [(1, "ccc"), (1, "ccc (2)"), (3, "aaa"), (4, "bbb"), (None, "boss")], got
+    assert got == [(1, "ccc"), (2, "aaa"), (3, "bbb"), (None, "boss")], got  # ccc (2) is practice
     assert entries[-1]["counts_for_leaderboard"] is False and entries[0]["counts_for_leaderboard"] is True
     assert "ghost" not in str(entries) and "correct_index" not in str(entries)
     assert len(client.get(f"/api/quizzes/{qid}/leaderboard?limit=2").json()["entries"]) == 2
@@ -717,3 +721,17 @@ def test_speech_rate_limited(make_client, fake_ai):
 def test_health_reports_voice(client, fake_ai):
     fake_ai.voice_available = lambda: True
     assert client.get("/api/health").json()["voice_available"] is True
+
+
+def test_up_to_three_hints_per_player_per_quiz(client):
+    """The brief: up to 3 hints per quiz. The first attempt gets them; practice attempts get none; the owner
+    can lower the number but never raise it above 3."""
+    qid = ready_quiz(client)
+    assert client.patch(f"/api/quizzes/{qid}/settings", json={"hints_per_attempt": 4}, headers=owner(client)).status_code == 422
+    first = start(client, qid, "hinty").json()
+    assert first["hints_total"] == 3
+    second = start(client, qid, "hinty").json()
+    assert second["hints_total"] == 0
+    q = second["questions"][0]["id"]
+    r = client.post(f"/api/attempts/{second['attempt_id']}/questions/{q}/hint", headers={"X-Attempt-Token": second["attempt_token"]})
+    assert r.status_code == 409
