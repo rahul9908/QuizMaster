@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, errorText, getEditKey, ownedQuizKeys } from './api.js';
+import { api, getEditKey, ownedQuizKeys } from './api.js';
 import { CopyLink } from './Library.jsx';
 import Ico from './icons.jsx';
 import { Btn } from './ui.jsx';
@@ -88,7 +88,7 @@ export default function Bell({ viewKey, onEdit, onBoard }) {
         const d = await api('/notifications/query', { method: 'POST', body: { quizzes, since_id: null } });
         if (!stop) { setItems(d.notifications); setErr(null); }
       } catch (e) {
-        if (!stop) setErr(e);
+        /* poll failed: keep showing the last list and try again on the next poll */
       }
     }
     poll();
@@ -116,7 +116,7 @@ export default function Bell({ viewKey, onEdit, onBoard }) {
       await api(`/quizzes/${id}/retry`, { method: 'POST', editKey: getEditKey(id) });
       setRetry((r) => ({ ...r, [id]: 'done' }));
     } catch (e) {
-      setRetry((r) => ({ ...r, [id]: e }));
+      setRetry((r) => ({ ...r, [id]: undefined })); // failed: quietly restore the Retry button
     }
   }
 
@@ -147,8 +147,7 @@ export default function Bell({ viewKey, onEdit, onBoard }) {
             </div>
           </div>
           <div className="pbody">
-            {err && <p className="error" role="alert">{errorText(err)}</p>}
-            {days.length === 0 && !err && (
+            {days.length === 0 && (
               <p className="empty">You're all caught up.</p>
             )}
             {days.map((day) => (
@@ -184,7 +183,6 @@ export default function Bell({ viewKey, onEdit, onBoard }) {
                             <Btn icon="retry" onClick={() => { markRow(r); doRetry(r.quiz_id); }} disabled={rt === 'busy'}>{rt === 'busy' ? 'Retrying...' : 'Retry'}</Btn>
                           )}
                           {canRetry && rt === 'done' && <span role="status">Processing: retry started.</span>}
-                          {canRetry && rt && rt !== 'busy' && rt !== 'done' && <span className="error" role="alert">{errorText(rt)}</span>}
                           {r.type === 'quiz_ready' && (
                             <>
                               <span onClick={() => markRow(r)}><CopyShare id={r.quiz_id} /></span>
