@@ -1,5 +1,7 @@
 """The three quizmasters (user-approved). Personas shape tone only: they never touch
 questions, options or hints, and their lines never mention an answer."""
+import os
+
 from .models import PersonaLines
 
 PERSONAS = [
@@ -104,10 +106,23 @@ STUB_LINES = {
 }
 
 
+# Intros without the quiz title, used with PERSONA_LINES=fixed (the default): every line is then the same for
+# every quiz, so xAI voices each one once, ever, and replays it from the cache. The title is on screen anyway.
+GENERIC_INTROS = {
+    "archivist": "Hush now, seeker. I have drawn this tome from the deepest stacks. Its pages have waited for you. "
+                 "Read the citations, mind the margins, and let us begin.",
+    "quizbeard": "Ahoy, matey! Cap'n Quizbeard here, and this be the map. "
+                 "Somewhere in these pages lies buried gold. Follow the clues and dig true!",
+    "deadpan": "Good. You're here. Each question tells you where in the document to look. "
+               "I will try to contain my excitement.",
+}
+
+
 def stub_lines(persona_id: str, title: str) -> PersonaLines:
     s = STUB_LINES[persona_id]
+    fixed = os.environ.get("PERSONA_LINES", "fixed").strip().lower() != "ai"
     return PersonaLines(
-        intro=s["intro"].replace("{title}", title),
+        intro=GENERIC_INTROS[persona_id] if fixed else s["intro"].replace("{title}", title),
         correct_reactions=list(s["correct"]),
         incorrect_reactions=list(s["incorrect"]),
         verdicts=dict(s["verdicts"]),

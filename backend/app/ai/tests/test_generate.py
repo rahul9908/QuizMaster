@@ -304,3 +304,14 @@ def test_fixed_lines_mode_asks_for_no_persona_lines(write, live, monkeypatch):
     assert "persona_lines" not in req["response_format"]["json_schema"]["schema"]["properties"]
     assert "PERSONA LINES" not in req["messages"][0]["content"]
     assert quiz.persona_lines["quizbeard"].correct_reactions == STUB_LINES["quizbeard"]["correct"]
+
+
+def test_fixed_lines_are_the_same_for_every_quiz(write, monkeypatch):
+    """With PERSONA_LINES=fixed every quizmaster line, intro included, is identical across quizzes:
+    xAI voices each one once and replays it from the cache, so new quizzes cost no voice money."""
+    monkeypatch.setenv("PERSONA_LINES", "fixed")
+    a = ai.generate_quiz("G1", write("a.txt", " ".join(SENTENCES)), "txt")
+    b = ai.generate_quiz("G2", write("b.txt", " ".join(reversed(SENTENCES))), "txt")
+    for p in a.persona_lines:
+        assert a.persona_lines[p] == b.persona_lines[p]
+        assert a.title not in a.persona_lines[p].intro

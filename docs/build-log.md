@@ -363,3 +363,8 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - README written: run steps, how it holds up, and the required notes (decisions and cuts, cost from the ledger, 1,000 players, Google Cloud). "How I built it" and "one thing the AI got wrong" are left for the user to write, with facts listed in comments.
 - Verified: flood of 400 requests from one IP (47 served, 353 clean 429s, no 5xx, healthy after); backend restart mid-use (healthy in 2 s, data kept, proxy reconnected); fresh copy with `.env` from the example following the README: healthy, 21/21 end-to-end checks, 250 tests in the container.
 
+## 2026-11-20T22:12Z - main session: xAI cost down to a one-time ~$0.05
+- With PERSONA_LINES=fixed the intro no longer names the quiz (generic intro per quizmaster; the title is on screen). Every one of the 48 quizmaster lines is now identical across quizzes, so xAI voices each line once, ever, and replays it from the cache on the data volume: about $0.049 for all three quizmasters together, then $0 for every new quiz and every play. Chat replies already use the free browser voice by default.
+- Quizzes made before this keep their stored lines (their intros name the quiz), so they still cost ~$0.002 the first time each is played with a given quizmaster.
+- Verified: 251 tests (new: lines identical across two different quizzes, title not in the intro).
+

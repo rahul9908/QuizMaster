@@ -74,7 +74,7 @@ Every setting is listed and explained in `.env.example`. The API contract is in 
 From the app's own ledger (`ai_calls` table, `GET /api/quizzes/{id}/cost`), 8 quizzes made during development on OpenRouter's free model `nvidia/nemotron-3.5-super-vl:free`:
 
 - **Make:** median 1 AI call per quiz, about 1,000 input and 10,000 output tokens. **$0.00** on the free model. At the price fallbacks in `.env.example` ($0.10 / $0.50 per million tokens in/out) that is about **$0.005 per quiz**. Input is capped at 40,000 characters of document (about 10,000 tokens) however long the file is, so a 300-page PDF costs about the same as a short one.
-- **Play:** **$0 of AI** for questions and hints (written at upload). Voice with xAI: about $0.002 the first time a quiz is played (the intro), then $0 (the other lines are shared and cached). Chat: one small call per answered question, at most 10 per attempt.
+- **Play:** **$0 of AI** for questions and hints (written at upload). Voice with xAI: every quizmaster line is shared by all quizzes and synthesized once, so all 48 lines cost about **$0.05 once, ever**, then $0 for every quiz and every play. Chat replies use the browser's voice by default. Chat: one small call per answered question, at most 10 per attempt.
 - <!-- Update with the numbers from your final run with the real keys: GET /api/costs and GET /api/quizzes/{id}/cost. -->
 
 ### What breaks first with 1,000 players at once
