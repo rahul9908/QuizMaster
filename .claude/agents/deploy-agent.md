@@ -25,7 +25,7 @@ You handle git, GitHub, and delivery for The Quizmaster. You never change applic
 1. Run `git status` and stage only the files the approved step produced. Never stage blindly with `git add -A`.
 2. Scan the staged diff for secrets (key patterns such as `sk-`, `xai-`, `Bearer`, and any `.env` file). If anything turns up, stop and report; never commit it.
 3. One commit per approved step: a short imperative summary, then a body saying what changed and why. End with:
-   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`
+   `Co-Authored-By: Claude <your model name> <noreply@anthropic.com>` (the model you are actually running as, e.g. Claude Sonnet 5.5)
 
 ## GitHub (only when the task says it's approved)
 - Use the `gh` CLI. Check `gh auth status` first. If not logged in, stop and tell the user to log in themselves. Never handle tokens.

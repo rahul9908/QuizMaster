@@ -119,3 +119,39 @@ Milestones for setup, decisions, and submission. Times in UTC.
 ## 2026-11-20 git-agent: review fixes committed locally
 - Review fixes 1-13 done. The main session wired the filename into the worker and updated the test fakes. 94 tests pass in Docker. Smoke upload through :8080 OK.
 - Committed in four steps (AI, backend, frontend, agents and log). Local only, not pushed, no GitHub repo yet.
+
+## 2026-11-20T07:00Z - backend-agent: docs/api.md v2 (docs only, no code)
+- Task: spec unlimited attempts, per-quiz + overall leaderboards, owner edit key endpoints, stats, edit costs.
+- Decisions: questions immutable; edits insert new rows and supersede old; attempts snapshot question ids and answers store correctness at answer time, so scores survive edits and in-progress attempts finish on their original questions. Whole regen keeps `status: ready` plus a `regenerating` flag (old version playable; failure keeps old). Overall total = sum of best counted attempt per quiz (anti-farming). Owner endpoints 404 on bad key. Single-question regen synchronous, whole-quiz async.
+- Pending user approval: overall formula, edit-during-attempt behaviour, `regenerating` flag vs new status, mixed totals across versions on the per-quiz board.
+- AI mistakes caught: first inline-heredoc attempt failed to parse in bash (nothing written); redone via a script file.
+
+## 2026-11-20T07:30Z - ai-agent: v2 AI functions (backend/app/ai)
+- Task: `generate_quiz(phase=)`, `regenerate_question`, `validate_edit`, `edit` cost phase.
+- Decisions: `validate_edit` raises `InvalidQuestion(ValueError)` with `.codes` (all issues, not just the first); extra code `bad_hints` (hints not 3 / empty) beyond the requested list. Hand edits keep option order. Stub regen = first document-order cloze question whose text/quote is not in `avoid` (deterministic; `too_few_questions` when none left). Live regen: 2 attempts max (second only if first reply invalid or duplicate), phase `edit`, budget-guarded like any call. Ledger CHECK widened to allow `edit`; pre-v2 DBs are migrated in `init` (table rebuilt, rows kept). `quiz_cost` gains `edit`, total includes it.
+- AI mistakes caught: shell heredoc turned `\n` in generated f-strings into real newlines (SyntaxError at import); caught by the first Docker test run, fixed by hand. The first "fix" script left a stray `n` and was caught on re-read.
+- Verification: 103 passed in Docker.
+
+## 2026-11-20T08:00Z - backend-agent: implement api.md v2
+- Task: unlimited numbered attempts, edit key + owner endpoints (edit view, whole/single regenerate, hand edit, stats), per-quiz and best-per-quiz overall boards, v1 DB migration.
+- Decisions:
+  - Questions are immutable; `superseded` flag + partial unique index `(quiz_id, number) WHERE superseded=0`. Attempts snapshot question ids in `attempt_questions`, so an edit never changes an in-progress attempt's key and scores never move. `is_uploader` is stored on the attempt at start (edit key or uploader IP).
+  - Migration rebuilds `questions` and `attempts` (SQLite can't drop UNIQUE) inside one transaction with FKs off and the `hint_cap` trigger dropped first (otherwise RENAME fails). v1 attempts become #1, get their snapshot from the then-current questions; v1 quizzes keep a NULL key hash, so no key matches.
+  - Concurrency: whole regen claimed with `UPDATE ... WHERE regenerating=0` (one winner); one in-flight question edit per quiz via an in-memory set; each side sets its own flag first and then checks the other, so they can't both miss. The swap transaction rechecks that the target is still current. Stale ids get 404 `reason: superseded`. Rate-limit hit happens after the claim and is undone on failure, queue slot always released.
+  - Boards computed in Python over attempt rows (marked ponytail). Edit-key and attempt-token compares use `hmac.compare_digest` on hashes.
+  - validate_edit failures map `InvalidQuestion.codes` to `details.issues`. regenerate_question gets texts and quotes as avoid list.
+  - Removed `ATTEMPTS_PER_IP_PER_QUIZ`; added `REGENERATIONS_PER_QUIZ`.
+- AI mistakes caught: a heredoc turned `\n` inside Python source strings into real newlines three times (conftest, db.py); caught by pytest collection errors. Test fake quotes weren't in the uploaded doc, so every hand edit failed `quote_not_found` until the fixture doc included them. Single-question stale check first lacked `reason`; caught by a test.
+- Verification: 131 passed in Docker (new: tests/test_v2.py).
+
+## 2026-11-20T09:00Z - backend-agent: per-IP attempt-start rate limit
+- Task: `ATTEMPT_START_RATE_LIMIT` (default 60/hour) on `POST /quizzes/{id}/attempts`; 429 `RATE_LIMITED`, `details.limit: "attempt_starts"`.
+- Decisions: reused the existing in-memory `RateLimiter` and `client_ip`; the hit happens after body/persona validation and before the transaction, so malformed requests don't consume budget but 404/409 starts do (cheap to probe otherwise). Docs table and `.env.example` updated.
+- Verification: see report (pytest in Docker).
+
+## 2026-11-20T08:30Z - frontend-agent: frontend to api.md v2
+- Task: owner flow (edit key, edit screen, stats), unlimited attempts, per-quiz and overall boards, history with attempt numbers.
+- Decisions: edit key stored in localStorage `qm_editkey:<quizId>` and sent as `X-Edit-Key` (also on attempt start, so the server flags uploader attempts; UI says they are not ranked). Library shows "Edit quiz" only when a key is stored; "Take quiz" always starts a new attempt, plus "Resume attempt" for the newest locally stored attempt not marked finished (`done` flag set in localStorage when finish succeeds). Edit form sends all fields and maps `INVALID_QUESTION.details.issues` to fields (quote, options, correct, hints, text). Superseded or busy errors reload the owner list. Whole-quiz regenerate asks for confirm, and library/editor poll every 2 s while `regenerating`. `last_regen_error` (a bare code string) is mapped to text. Stats bars are plain CSS. No new dependencies.
+- Cut: no cross-browser recovery of the edit key (spec says unrecoverable); no cancel for a running regeneration (no endpoint).
+- AI mistakes caught: first EditForm routed errors through a parent helper that swallowed `details.issues`, so field errors could never show; noticed before building and moved the PATCH call into the form. Leaderboard row key `display_name` could collide for several "owner" rows; switched to index.
+- Verification: `npm run build` ok; docker compose up --build; curl through :8080: upload returns edit_key, edit/stats/regenerate work with the key, wrong key gives 404 QUIZ_NOT_FOUND, two attempts give "replayer" and "replayer (2)". Playwright-core + Edge pass: upload, edit screen, bad quote shows field error, regenerate all, play, finish, per-quiz board shows owner row "not ranked".
