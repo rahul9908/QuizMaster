@@ -20,7 +20,7 @@ SENTENCES = [
 ]
 
 
-def make_pdf(pages: list[str]) -> bytes:
+def make_pdf(pages: list[str], extra: str = "") -> bytes:
     """Minimal valid PDF, one Helvetica text stream per page (lines split on \\n)."""
     n = len(pages)
     objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
@@ -31,6 +31,8 @@ def make_pdf(pages: list[str]) -> bytes:
         for ln in text.split("\n"):
             ops.append("(" + ln.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ") Tj T*")
         ops.append("ET")
+        if extra:
+            ops.append(extra)
         stream = "\n".join(ops).encode("latin-1")
         objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >>"
                     f" /Contents {5 + 2 * i} 0 R >>".encode())

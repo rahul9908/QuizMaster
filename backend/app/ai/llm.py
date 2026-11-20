@@ -27,9 +27,11 @@ def model() -> str:
     return os.environ.get("OPENROUTER_MODEL", "").strip() or DEFAULT_MODEL
 
 
-def _client() -> httpx.Client:
-    t = float(os.environ.get("OPENROUTER_TIMEOUT_S", "120"))
-    return httpx.Client(base_url=BASE_URL, transport=TRANSPORT, timeout=httpx.Timeout(t, connect=10.0))
+def _client(limit: float | None = None) -> httpx.Client:
+    t = float(os.environ.get("OPENROUTER_TIMEOUT_S", "60"))
+    if limit is not None:
+        t = max(1.0, min(t, limit))
+    return httpx.Client(base_url=BASE_URL, transport=TRANSPORT, timeout=httpx.Timeout(t, connect=min(10.0, t)))
 
 
 def _auth() -> dict:
@@ -91,8 +93,21 @@ def maybe_refresh_key_limit() -> None:
         refresh_key_limit()
 
 
-def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int, phase: str = "make"):
+def _actual_cost(usage: dict, worst: float) -> tuple[float, str]:
+    """Provider-reported cost; else tokens x pricing; else the reserved worst case."""
+    if usage.get("cost") is not None:
+        return float(usage["cost"]), "provider"
+    tin, tout = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
+    if tin or tout:
+        pin, pout, preq = pricing(fetch=False)
+        return tin * pin + tout * pout + preq, "token_estimate"
+    return worst, "reserved_estimate"
+
+
+def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int, phase: str = "make",
+              deadline: float | None = None):
     """Returns the parsed JSON object from the model, or None if the reply wasn't valid JSON.
+    `deadline` is a time.monotonic() value; no attempt starts or runs past it.
     Raises BudgetExhausted or QuizGenerationError('ai_unavailable')."""
     m = model()
     body = {
@@ -109,11 +124,14 @@ def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int,
     for attempt in range(3):
         if attempt:
             time.sleep(backoff * 2 ** (attempt - 1))
+        left = None if deadline is None else deadline - time.monotonic()
+        if left is not None and left < 2:
+            raise QuizGenerationError("ai_unavailable", "The AI provider took too long. Try again later.")
         rid = budget.reserve("openrouter", quiz_id, phase, m, worst)
         settled = False
         try:
             try:
-                with _client() as c:
+                with _client(left) as c:
                     r = c.post("/chat/completions", json=body, headers=_auth())
             except httpx.TimeoutException:
                 # Unknown whether the provider billed it: book the worst case (errs toward stopping early).
@@ -121,8 +139,13 @@ def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int,
                               status="timeout")
                 settled = True
                 continue
-            except httpx.TransportError:
+            except httpx.ConnectError:  # never reached the provider: nothing billed
                 budget.settle(rid, tokens_in=0, tokens_out=0, cost=0.0, cost_source="none", status="network_error")
+                settled = True
+                raise QuizGenerationError("ai_unavailable", "The AI provider could not be reached.")
+            except httpx.TransportError:  # failed after sending: may have been billed
+                budget.settle(rid, tokens_in=0, tokens_out=0, cost=worst, cost_source="reserved_estimate",
+                              status="network_error")
                 settled = True
                 raise QuizGenerationError("ai_unavailable", "The AI provider could not be reached.")
             try:
@@ -130,10 +153,15 @@ def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int,
             except ValueError:
                 data = {}
             usage = (data.get("usage") if isinstance(data, dict) else None) or {}
-            cost = usage.get("cost")
+            # A 4xx (incl. 429) without usage was refused before running: book 0. Anything else
+            # without a reported cost may have been billed.
+            if usage or r.status_code == 200 or r.status_code >= 500:
+                cost, src = _actual_cost(usage, worst)
+            else:
+                cost, src = 0.0, "none"
             budget.settle(rid, tokens_in=int(usage.get("prompt_tokens") or 0),
                           tokens_out=int(usage.get("completion_tokens") or 0),
-                          cost=float(cost or 0), cost_source="provider" if cost is not None else "none",
+                          cost=cost, cost_source=src,
                           status="ok" if r.status_code == 200 else f"http_{r.status_code}")
             settled = True
             if r.status_code == 402:

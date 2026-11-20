@@ -82,3 +82,38 @@ def test_sampling_is_bounded_and_spread(write):
     assert len(s) <= 20000 + 200
     assert "Line 0 " in s and "Line 19999 " in s  # start and end both sampled
     assert "Line 10000 " in s or any(f"Line {i} " in s for i in range(9500, 10500))  # middle too
+
+
+def _encrypt(user_pw: str, alg: str) -> bytes:
+    w = PdfWriter(clone_from=PdfReader(io.BytesIO(make_pdf(["\n".join(SENTENCES)]))))
+    w.encrypt(user_password=user_pw, owner_password="owner", algorithm=alg)
+    buf = io.BytesIO()
+    w.write(buf)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("alg", ["AES-256", "AES-128", "RC4-128"])
+def test_encrypted_pdfs(write, alg):
+    # owner-password-only PDFs open (empty user password); user-password ones are 'encrypted'
+    assert SENTENCES[0] in ingest.load(write("o.pdf", _encrypt("", alg)), "pdf").text
+    with pytest.raises(QuizGenerationError) as e:
+        ingest.load(write("u.pdf", _encrypt("s3cret", alg)), "pdf")
+    assert e.value.failure_code == "encrypted"
+
+
+@pytest.mark.parametrize("hidden", [
+    "BT /F1 10 Tf 3 Tr 40 300 Td (SECRETWORD invisible render mode.) Tj ET",
+    "BT /F1 1 Tf 40 300 Td (SECRETWORD tiny font.) Tj ET",
+    "BT /F1 10 Tf 40 300 Td 0.2 0 0 0.05 0 0 Tm (SECRETWORD scaled tiny.) Tj ET",
+    "1 1 1 rg BT /F1 10 Tf 40 300 Td (SECRETWORD white text.) Tj ET",
+    "q 1 g BT /F1 10 Tf 40 300 Td (SECRETWORD white gray.) Tj ET Q",
+])
+def test_pdf_hidden_text_dropped(write, hidden):
+    doc = ingest.load(write("h.pdf", make_pdf(["\n".join(SENTENCES[:3])], extra=hidden)), "pdf")
+    assert "SECRETWORD" not in doc.text
+    assert SENTENCES[0] in doc.text and SENTENCES[2] in doc.text
+
+
+def test_pdf_visible_after_restore_kept(write):
+    extra = "q 1 g Q BT /F1 10 Tf 40 300 Td (VISIBLEWORD after restore.) Tj ET"
+    assert "VISIBLEWORD" in ingest.load(write("v.pdf", make_pdf(["x"], extra=extra)), "pdf").text

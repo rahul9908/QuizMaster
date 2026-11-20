@@ -6,7 +6,7 @@ import re
 
 from .ingest import Doc
 from .models import GeneratedQuiz, QuizGenerationError
-from .persona import PERSONA_IDS, stub_lines
+from .persona import PERSONA_IDS, STUB_LINES, stub_lines
 from .validate import check_question, place_answers
 
 _STOP = set("""about above after again against almost along already although always among another around
@@ -18,6 +18,13 @@ though through thus under until upon very were what whatever when where whether 
 will with within without would your yours also only often still even like make made using used""".split())
 _WORD = re.compile(r"\b[A-Za-z][A-Za-z\-]{4,}\b")
 BLANK = "_____"
+# Sentences that look like instructions to an AI are never quizzed on (and never echoed).
+_INJECT = re.compile(r"ignore (all )?(the )?previous|system prompt|answer key|correct_index|^\s*(system|assistant|user)\s*:",
+                     re.I)
+# Words in the fixed persona lines ("Correct!", "answer") are never answers, or every reaction would spoil one.
+_TEMPLATE = {w.lower() for pool in STUB_LINES.values() for v in pool.values()
+             for s in (v.values() if isinstance(v, dict) else v if isinstance(v, list) else [v])
+             for w in _WORD.findall(s)}
 
 
 def title_of(doc: Doc) -> str:
@@ -28,14 +35,15 @@ def title_of(doc: Doc) -> str:
 def build(doc: Doc, max_q: int = 8) -> GeneratedQuiz:
     seed = int(hashlib.sha256(doc.text.encode()).hexdigest()[:16], 16)
     rng = random.Random(seed)
-    sentences = [s for s in re.split(r"(?<=[.!?])\s+", doc.text) if 40 <= len(s) <= 300]
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+", doc.text) if 40 <= len(s) <= 300 and not _INJECT.search(s)]
     vocab = {}
     for w in _WORD.findall(doc.text):
         if w.lower() not in _STOP:
             vocab.setdefault(w.lower(), w)
     cands = []
     for s in sentences:
-        words = [w for w in _WORD.findall(s) if w.lower() not in _STOP]
+        words = [w for w in _WORD.findall(s) if w.lower() not in _STOP and w.lower() not in _TEMPLATE]
+        words = [w for w in words if len(re.findall(r"\b" + re.escape(w) + r"\b", s, re.I)) == 1]
         if words:
             cands.append((s, max(words, key=len)))  # longest content word = the "key" word
     # visit candidates evenly spread over the document first (every stride-th), then the rest
@@ -49,19 +57,25 @@ def build(doc: Doc, max_q: int = 8) -> GeneratedQuiz:
             continue
         in_sentence = {w.lower() for w in _WORD.findall(s)}
         pool = sorted((w for k, w in vocab.items() if k not in in_sentence and k not in used),
-                      key=lambda w: (abs(len(w) - len(ans)), hashlib.md5(f"{seed}{w}".encode()).hexdigest()))
+                      key=lambda w: (abs(len(w) - len(ans)), w[0].lower() != ans[0].lower(), hashlib.md5(f"{seed}{w}".encode()).hexdigest()))
         if len(pool) < 3:
             continue
         blanked = re.sub(r"\b" + re.escape(ans) + r"\b", BLANK, s, count=1)
+        before, _, after = blanked.partition(BLANK)
+        prev, nxt = before.split()[-1:], after.split()[:1]
+        where = doc.text.find(s) / max(1, len(doc.text))
+        part = "first third" if where < 1 / 3 else "middle third" if where < 2 / 3 else "last third"
         raw = {
             "question": f'Which word fills the blank in this passage from the document? "{blanked}"',
             "options": [ans] + pool[:3],
             "correct_index": 0,
             "source_quote": s,
+            # Context clues only: spelling hints (length, first letters) would single out one option.
             "hints": [
-                f"The missing word has {len(ans)} letters.",
-                f'It starts with "{ans[0]}".',
-                f'It starts with "{ans[:2]}" and ends with "{ans[-1]}".',
+                f"This passage is in the {part} of the document.",
+                f'The word right before the blank is "{prev[0]}".' if prev else "The blank starts the sentence.",
+                f'The word right after the blank is "{nxt[0]}".' if nxt and nxt[0] not in ".,;:!?"
+                else "The blank ends the sentence.",
             ],
         }
         q, _ = check_question(raw, doc)

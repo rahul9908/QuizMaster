@@ -4,7 +4,11 @@ import unicodedata
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
+import math
+
 from pypdf import PdfReader
+from pypdf.errors import DependencyError, FileNotDecryptedError
+from pypdf.generic import ContentStream
 
 from .models import QuizGenerationError
 
@@ -73,7 +77,7 @@ def _load_pdf(path: str) -> Doc:
             # Owner-password-only PDFs open with an empty user password; anything else is locked.
             try:
                 ok = reader.decrypt("")
-            except Exception:
+            except (DependencyError, FileNotDecryptedError, NotImplementedError):
                 ok = 0
             if not ok:
                 raise QuizGenerationError("encrypted", "This PDF is password-protected. Upload an unlocked copy.")
@@ -82,15 +86,87 @@ def _load_pdf(path: str) -> Doc:
             raise QuizGenerationError("empty", "This PDF has no pages.")
         if n > max_pages:
             raise QuizGenerationError("too_many_pages", f"This PDF has {n} pages; the limit is {max_pages}.")
-        units = [(i + 1, page.extract_text() or "") for i, page in enumerate(reader.pages)]
+        units = [(i + 1, _page_text(page)) for i, page in enumerate(reader.pages)]
     except QuizGenerationError:
         raise
+    except (DependencyError, FileNotDecryptedError):
+        raise QuizGenerationError("encrypted", "This PDF is password-protected. Upload an unlocked copy.")
     except Exception:
         raise QuizGenerationError("corrupt", "This PDF could not be read. It may be damaged.")
     doc = Doc("pdf", units)
     if not doc.text:
         raise QuizGenerationError("scanned", "This PDF has no text layer (it looks scanned). Upload a PDF with selectable text.")
     return doc
+
+
+_SHOW = {b"Tj", b"TJ", b"'", b'"'}
+_MIN_PT = 2.0
+
+
+def _mult(m, n):
+    return [m[0] * n[0] + m[1] * n[2], m[0] * n[1] + m[1] * n[3],
+            m[2] * n[0] + m[3] * n[2], m[2] * n[1] + m[3] * n[3],
+            m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5]]
+
+
+def _white(op: bytes, vals: list) -> bool:
+    if op in (b"g", b"sc", b"scn") and len(vals) == 1:
+        return vals[0] >= 0.99
+    if op in (b"rg", b"sc", b"scn") and len(vals) == 3:
+        return min(vals) >= 0.99
+    if op in (b"k", b"sc", b"scn") and len(vals) == 4:
+        return max(vals) <= 0.01
+    return False
+
+
+def _page_text(page) -> str:
+    """extract_text(), but without invisible text (render mode 3/7, < ~2pt, white fill), which
+    documents use to smuggle content the reader never sees. Pages with no hidden text use the
+    plain extraction unchanged. ponytail: white = white fill, not "same colour as background";
+    text in form XObjects is not filtered."""
+    contents = page.get_contents()
+    if contents is None:
+        return page.extract_text() or ""
+    cs = ContentStream(contents, page.pdf)
+    ops, dropped = [], False
+    gs = {"tr": 0, "white": False, "cm": [1, 0, 0, 1, 0, 0]}
+    stack, tf, tm = [], 12.0, [1, 0, 0, 1, 0, 0]
+    for operands, op in cs.operations:
+        try:
+            nums = [float(x) for x in operands if isinstance(x, (int, float))]
+        except (TypeError, ValueError):
+            nums = []
+        if op == b"q":
+            stack.append(dict(gs))
+        elif op == b"Q" and stack:
+            gs = stack.pop()
+        elif op == b"cm" and len(nums) == 6:
+            gs["cm"] = _mult(nums, gs["cm"])
+        elif op == b"Tr" and nums:
+            gs["tr"] = int(nums[0])
+        elif op in (b"g", b"rg", b"k", b"sc", b"scn") and (nums or op in (b"sc", b"scn")):
+            gs["white"] = _white(op, nums)
+        elif op == b"Tf" and len(operands) >= 2:
+            try:
+                tf = float(operands[1])
+            except (TypeError, ValueError):
+                pass
+        elif op == b"BT":
+            tm = [1, 0, 0, 1, 0, 0]
+        elif op == b"Tm" and len(nums) == 6:
+            tm = nums
+        elif op in _SHOW:
+            m = _mult(tm, gs["cm"])
+            size = abs(tf) * math.hypot(m[2], m[3])
+            if gs["tr"] in (3, 7) or gs["white"] or size < _MIN_PT:
+                dropped = True
+                continue
+        ops.append((operands, op))
+    if not dropped:
+        return page.extract_text() or ""
+    cs.operations = ops
+    page.replace_contents(cs)
+    return page.extract_text() or ""
 
 
 def _load_txt(path: str) -> Doc:

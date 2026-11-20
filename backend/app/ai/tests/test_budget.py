@@ -1,3 +1,5 @@
+import json
+import sqlite3
 import threading
 
 import pytest
@@ -97,3 +99,36 @@ def test_init_is_idempotent_and_books_stale_reservations(tmp_path):
 def test_stub_mode_health():
     assert ai.ai_mode() == "stub" and ai.generation_available() is True
     assert ai.PERSONAS[2]["id"] == ai.DEFAULT_PERSONA == "deadpan"
+
+
+def test_missing_cost_booked_from_tokens_or_worst_case(write, live, monkeypatch):
+    import httpx
+    from .conftest import FakeOpenRouter, model_reply, good_question, SENTENCES
+    good = [good_question(SENTENCES[i], w, i) for i, w in enumerate(
+        ["power", "genetic material", "proteins", "sunlight", "entry control", "enzymes"])]
+
+    class NoCost(FakeOpenRouter):
+        def __call__(self, request):
+            r = super().__call__(request)
+            if request.url.path.endswith("/chat/completions"):
+                body = json.loads(r.content)
+                body["usage"].pop("cost")
+                return httpx.Response(r.status_code, json=body)
+            return r
+    live(NoCost([(200, model_reply(good), None)]))
+    ai.generate_quiz("NC", write("c.txt", "\n".join(SENTENCES)), "txt")
+    # 1000 in x 1e-7 + 500 out x 5e-7 from /models pricing
+    assert ai.quiz_cost("NC")["make"]["total_usd"] == pytest.approx(0.00035)
+
+    live(FakeOpenRouter([httpx.ReadError("reset")]))
+    with pytest.raises(ai.QuizGenerationError):
+        ai.generate_quiz("RE", write("d.txt", "\n".join(SENTENCES)), "txt")
+    assert ai.quiz_cost("RE")["make"]["total_usd"] > 0.001  # worst case booked
+
+
+def test_init_marks_processing_interrupted(tmp_path):
+    db = str(tmp_path / "test.db")
+    budget.record_quiz("P", "live", "processing")
+    ai.init(db)
+    c = sqlite3.connect(db)
+    assert c.execute("SELECT status FROM ai_quizzes WHERE quiz_id='P'").fetchone()[0] == "interrupted"

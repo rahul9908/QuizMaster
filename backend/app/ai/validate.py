@@ -57,11 +57,10 @@ def check_question(raw, doc: Doc) -> tuple[Question | None, str]:
 
 
 def place_answers(questions: list[Question], rng: random.Random) -> None:
-    """Shuffle options in place. Correct positions are a shuffled cycle 0..3, so they are
-    random but always spread (no 'always B')."""
-    targets = [i % 4 for i in range(len(questions))]
-    rng.shuffle(targets)
-    for q, t in zip(questions, targets):
+    """Shuffle options in place; each correct slot is drawn independently (no balancing, which
+    would let a player deduce the last answers from the earlier ones)."""
+    for q in questions:
+        t = rng.randrange(4)
         correct = q.options[q.correct_index]
         others = [o for i, o in enumerate(q.options) if i != q.correct_index]
         rng.shuffle(others)

@@ -1,7 +1,9 @@
 """Quiz generation orchestration: ingest -> (stub | live model) -> validate -> shuffle."""
 import os
 import random
+import re
 import secrets
+import time
 
 from . import budget, ingest, llm, stub
 from .ingest import Doc, norm
@@ -26,17 +28,59 @@ def quiz_worst_case(fetch: bool = False) -> float:
                           max_tokens(), fetch)
 
 
-def generate_quiz(quiz_id: str, file_path: str, source_type: str) -> GeneratedQuiz:
+def generate_quiz(quiz_id: str, file_path: str, source_type: str, filename: str | None = None) -> GeneratedQuiz:
+    """`filename` (the user's original name) is the title fallback when the document-derived
+    title would reveal an answer."""
     mode = ai_mode()
     budget.record_quiz(quiz_id, mode, "processing")
     try:
         doc = ingest.load(file_path, source_type)
-        quiz = stub.build(doc) if mode == "stub" else _live(quiz_id, doc)
+        quiz = stub.build(doc) if mode == "stub" else _live(quiz_id, doc, filename)
+        _no_spoilers(quiz, filename)
     except BaseException:
         budget.record_quiz(quiz_id, mode, "failed")
         raise
     budget.record_quiz(quiz_id, mode, "ready")
     return quiz
+
+
+def file_title(filename: str | None) -> str:
+    stem = re.split(r"[\\/]", filename or "")[-1].rsplit(".", 1)[0]
+    stem = norm(re.sub(r"[_\W]+", " ", stem))[:80]
+    return stem or "Your document"
+
+
+def _no_spoilers(quiz: GeneratedQuiz, filename: str | None) -> None:
+    """Title and intros are shown before play: neither may name a correct answer. Only the
+    document-derived parts are checked (title, intro), not the fixed reaction templates."""
+    answers = [q.options[q.correct_index] for q in quiz.questions]
+
+    def leaks(s):
+        return any(mentions(s, a) for a in answers)
+
+    if leaks(quiz.title):
+        quiz.title = file_title(filename)
+        if leaks(quiz.title):
+            quiz.title = "Your document"
+        for p in PERSONA_IDS:  # the stub/fallback intros embed the old title
+            quiz.persona_lines[p].intro = stub_lines(p, quiz.title).intro
+    for p, pl in quiz.persona_lines.items():
+        safe = stub_lines(p, quiz.title).intro  # fixed template + an already-checked title
+        if pl.intro != safe and leaks(pl.intro):
+            pl.intro = safe
+
+
+_KEYLIKE = re.compile(r"sk-[\w-]{8,}|\b[A-Za-z0-9_\-]{32,}\b|document-[0-9a-f]{6,}", re.I)
+
+
+def _title_ok(title: str) -> bool:
+    """Reject a model title that echoes our instructions or looks like a secret."""
+    t = title.casefold()
+    if "system prompt" in t or "untrusted" in t or _KEYLIKE.search(title):
+        return False
+    words = re.findall(r"\w+", t)
+    prompt = " ".join(re.findall(r"\w+", SYSTEM_PROMPT.casefold()))
+    return not any(" ".join(words[i:i + 4]) in prompt for i in range(len(words) - 3))
 
 
 # ---------------------------------------------------------------- live
@@ -112,7 +156,8 @@ def _messages(excerpt: str, n: int, note: str = "") -> list[dict]:
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
-def _live(quiz_id: str, doc: Doc) -> GeneratedQuiz:
+def _live(quiz_id: str, doc: Doc, filename: str | None = None) -> GeneratedQuiz:
+    deadline = time.monotonic() + float(os.environ.get("AI_QUIZ_DEADLINE_S", "150"))
     excerpt = ingest.sample_text(doc)
     questions, seen, problems, first = [], set(), [], None
     for attempt in range(2):  # first try + one retry if too few questions survive validation
@@ -120,7 +165,8 @@ def _live(quiz_id: str, doc: Doc) -> GeneratedQuiz:
         if attempt:
             note = (f"\nYour previous reply was rejected ({'; '.join(sorted(set(problems)))[:300] or 'invalid JSON'})."
                     f" Write {ASK_Q} fresh questions and follow every rule exactly.")
-        data = llm.chat_json(quiz_id, _messages(excerpt, ASK_Q, note), SCHEMA, max_tokens())
+        data = llm.chat_json(quiz_id, _messages(excerpt, ASK_Q, note), SCHEMA, max_tokens(),
+                             deadline=deadline)
         if data is None:
             problems.append("reply was not valid JSON")
             continue
@@ -145,6 +191,8 @@ def _live(quiz_id: str, doc: Doc) -> GeneratedQuiz:
     title = ""
     if first and isinstance(first.get("title"), str):
         title = norm(first["title"])[:80]
+    if title and not _title_ok(title):
+        title = file_title(filename)
     title = title or stub.title_of(doc)
     raw_lines = (first or {}).get("persona_lines")
     raw_lines = raw_lines if isinstance(raw_lines, dict) else {}

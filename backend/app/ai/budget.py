@@ -58,6 +58,7 @@ def init(db_path: str) -> None:
                      SELECT provider,quiz_id,phase,model,amount_usd,'reserved_estimate','interrupted',created_at
                      FROM ai_reservations""")
         c.execute("DELETE FROM ai_reservations")
+        c.execute("UPDATE ai_quizzes SET status='interrupted' WHERE status='processing'")
         c.execute("COMMIT")
     finally:
         c.close()
