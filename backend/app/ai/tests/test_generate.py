@@ -84,6 +84,7 @@ def test_live_quiz_valid_and_costed(write, live):
     cost = ai.quiz_cost("L1")
     assert cost == {"ai_mode": "live", "make": {"total_usd": 0.0042, "calls": 1,
                                                  "by_provider": {"openrouter": 0.0042, "xai": 0}},
+                    "edit": {"total_usd": 0, "calls": 0, "by_provider": {"openrouter": 0, "xai": 0}},
                     "play": {"total_usd": 0, "calls": 0, "by_provider": {"openrouter": 0, "xai": 0}},
                     "total_usd": 0.0042}
     # request framing: strict schema, untrusted data inside an unguessable delimiter

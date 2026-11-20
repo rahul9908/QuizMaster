@@ -4,8 +4,8 @@ import hashlib
 import random
 import re
 
-from .ingest import Doc
-from .models import GeneratedQuiz, QuizGenerationError
+from .ingest import Doc, norm
+from .models import GeneratedQuiz, Question, QuizGenerationError
 from .persona import PERSONA_IDS, STUB_LINES, stub_lines
 from .validate import check_question, place_answers
 
@@ -32,9 +32,9 @@ def title_of(doc: Doc) -> str:
     return (t.rsplit(" ", 1)[0] if len(doc.text) > 70 and " " in t else t) or "Untitled document"
 
 
-def build(doc: Doc, max_q: int = 8) -> GeneratedQuiz:
+def _questions(doc: Doc, max_q: int):
+    """Unshuffled cloze questions (correct option first) + the doc-derived seed."""
     seed = int(hashlib.sha256(doc.text.encode()).hexdigest()[:16], 16)
-    rng = random.Random(seed)
     sentences = [s for s in re.split(r"(?<=[.!?])\s+", doc.text) if 40 <= len(s) <= 300 and not _INJECT.search(s)]
     vocab = {}
     for w in _WORD.findall(doc.text):
@@ -82,10 +82,26 @@ def build(doc: Doc, max_q: int = 8) -> GeneratedQuiz:
         if q:
             questions.append(q)
             used.add(ans.lower())
+    return questions, seed
+
+
+def one_unused(doc: Doc, avoid: list[str]) -> Question:
+    """First stub question (document order) whose text/quote isn't in `avoid`; shuffled deterministically."""
+    bad = {norm(a).casefold() for a in avoid}
+    qs, seed = _questions(doc, 10**6)
+    for q in qs:
+        if not ({norm(q.text).casefold(), norm(q.source_quote).casefold()} & bad):
+            place_answers([q], random.Random(seed ^ len(bad)))
+            return q
+    raise QuizGenerationError("too_few_questions", "No unused sentence is left to make a new question from.")
+
+
+def build(doc: Doc, max_q: int = 8) -> GeneratedQuiz:
+    questions, seed = _questions(doc, max_q)
     if len(questions) < 5:
         raise QuizGenerationError("too_few_questions",
                                   "The document doesn't have enough usable sentences to make 5 questions.")
-    place_answers(questions, rng)
+    place_answers(questions, random.Random(seed))
     title = title_of(doc)
     return GeneratedQuiz(title=title, questions=questions,
                          persona_lines={p: stub_lines(p, title) for p in PERSONA_IDS})

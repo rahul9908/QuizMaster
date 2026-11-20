@@ -3,7 +3,7 @@ import random
 import re
 
 from .ingest import Doc, norm
-from .models import Question
+from .models import InvalidQuestion, Question
 
 
 def _key(s: str) -> str:
@@ -66,3 +66,57 @@ def place_answers(questions: list[Question], rng: random.Random) -> None:
         rng.shuffle(others)
         others.insert(t, correct)
         q.options, q.correct_index = others, t
+
+
+def validate_edit(doc: Doc, raw: dict) -> Question:
+    """Hand edit: same rules as generation but reports every issue code; options keep the teacher's order."""
+    codes: list[str] = []
+    raw = raw if isinstance(raw, dict) else {}
+
+    def add(c):
+        if c not in codes:
+            codes.append(c)
+
+    def clean(v, hi):  # -> normalized str or None; flags too_long
+        if not isinstance(v, str) or not norm(v):
+            return None
+        v = norm(v)
+        if len(v) > hi:
+            add("too_long")
+        return v
+
+    text = clean(raw.get("text"), 500)
+    if text is None:
+        add("empty_text")
+    opts = raw.get("options")
+    if isinstance(opts, list) and len(opts) == 4:
+        opts = [clean(o, 200) for o in opts]
+        if None in opts or len({_key(o) for o in opts}) != 4:
+            add("bad_options")
+    else:
+        opts = None
+        add("bad_options")
+    ci = raw.get("correct_index")
+    if type(ci) is not int or not 0 <= ci <= 3:
+        add("bad_correct_index")
+        ci = None
+    hints = raw.get("hints")
+    if isinstance(hints, list) and len(hints) == 3:
+        hints = [clean(h, 300) for h in hints]
+        if None in hints:
+            add("bad_hints")
+        elif opts and ci is not None and opts[ci] and any(mentions(h, opts[ci]) for h in hints):
+            add("hint_reveals_answer")
+    else:
+        hints = None
+        add("bad_hints")
+    found = None
+    quote = raw.get("source_quote")
+    if isinstance(quote, str) and 15 <= len(norm(quote)) <= 600:
+        found = doc.locate(quote)
+    if not found:
+        add("quote_not_found")
+    if codes:
+        raise InvalidQuestion(codes)
+    return Question(text=text, options=opts, correct_index=ci, source_quote=found[0],
+                    source_location=found[1], hints=hints)

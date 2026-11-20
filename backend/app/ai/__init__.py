@@ -2,11 +2,11 @@
 import threading
 
 from . import budget, llm
-from .generate import ai_mode, generate_quiz, quiz_worst_case
-from .models import BudgetExhausted, GeneratedQuiz, PersonaLines, Question, QuizGenerationError
+from .generate import ai_mode, generate_quiz, quiz_worst_case, regenerate_question, validate_edit
+from .models import BudgetExhausted, InvalidQuestion, GeneratedQuiz, PersonaLines, Question, QuizGenerationError
 from .persona import DEFAULT_PERSONA, PERSONAS
 
-__all__ = ["init", "ai_mode", "generation_available", "PERSONAS", "DEFAULT_PERSONA", "generate_quiz",
+__all__ = ["init", "ai_mode", "generation_available", "PERSONAS", "DEFAULT_PERSONA", "generate_quiz", "regenerate_question", "validate_edit", "InvalidQuestion",
            "QuizGenerationError", "BudgetExhausted", "quiz_cost", "costs_summary",
            "GeneratedQuiz", "Question", "PersonaLines"]
 

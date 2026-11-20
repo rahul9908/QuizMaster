@@ -18,7 +18,7 @@ _DB: str | None = None
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS ai_calls(
-  id INTEGER PRIMARY KEY, provider TEXT NOT NULL, quiz_id TEXT, phase TEXT NOT NULL CHECK(phase IN ('make','play')),
+  id INTEGER PRIMARY KEY, provider TEXT NOT NULL, quiz_id TEXT, phase TEXT NOT NULL CHECK(phase IN ('make','edit','play')),
   model TEXT, tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0,
   cost_usd REAL NOT NULL DEFAULT 0, cost_source TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ai_calls_quiz ON ai_calls(quiz_id);
@@ -50,6 +50,10 @@ def init(db_path: str) -> None:
     c = _conn()
     try:
         c.execute("PRAGMA journal_mode=WAL")
+        old = c.execute("SELECT sql FROM sqlite_master WHERE name='ai_calls'").fetchone()
+        if old and "'edit'" not in old[0]:  # pre-v2 ledger: widen the phase CHECK, keep the rows
+            c.executescript("ALTER TABLE ai_calls RENAME TO ai_calls_old;" + _SCHEMA.split("CREATE INDEX")[0]
+                            + "INSERT INTO ai_calls SELECT * FROM ai_calls_old; DROP TABLE ai_calls_old;")
         c.executescript(_SCHEMA)
         # Reservations left by a crash: the call may have been billed, so book the worst case.
         # ponytail: assumes one backend process owns the ledger; with several workers, scope by process.
@@ -179,11 +183,11 @@ def quiz_cost(quiz_id: str, default_mode: str) -> dict:
     c = _conn()
     try:
         row = c.execute("SELECT ai_mode FROM ai_quizzes WHERE quiz_id=?", (quiz_id,)).fetchone()
-        make, play = _phase(c, quiz_id, "make"), _phase(c, quiz_id, "play")
+        make, edit, play = (_phase(c, quiz_id, p) for p in ("make", "edit", "play"))
     finally:
         c.close()
-    return {"ai_mode": row[0] if row else default_mode, "make": make, "play": play,
-            "total_usd": round(make["total_usd"] + play["total_usd"], 6)}
+    return {"ai_mode": row[0] if row else default_mode, "make": make, "edit": edit, "play": play,
+            "total_usd": round(make["total_usd"] + edit["total_usd"] + play["total_usd"], 6)}
 
 
 def costs_summary(mode: str, worst_case: dict) -> dict:

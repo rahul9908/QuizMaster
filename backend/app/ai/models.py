@@ -11,6 +11,15 @@ class QuizGenerationError(Exception):
         self.reason = reason
 
 
+class InvalidQuestion(ValueError):
+    """Hand-edited question rejected. `codes`: quote_not_found, bad_options, bad_correct_index,
+    hint_reveals_answer, empty_text, too_long, bad_hints."""
+
+    def __init__(self, codes: list[str]):
+        super().__init__(",".join(codes))
+        self.codes = codes
+
+
 class BudgetExhausted(QuizGenerationError):
     def __init__(self, provider: str = "openrouter", reason: str | None = None):
         super().__init__("budget_exhausted", reason or f"The {provider} spending limit has been reached.")
