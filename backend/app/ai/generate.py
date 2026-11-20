@@ -62,9 +62,9 @@ def _no_spoilers(quiz: GeneratedQuiz, filename: str | None) -> None:
     def leaks(s):
         return any(mentions(s, a) for a in answers)
 
-    if leaks(quiz.title):
+    if leaks(quiz.title) or not _title_ok(quiz.title):
         quiz.title = file_title(filename)
-        if leaks(quiz.title):
+        if leaks(quiz.title) or not _title_ok(quiz.title):
             quiz.title = "Your document"
         for p in PERSONA_IDS:  # the stub/fallback intros embed the old title
             quiz.persona_lines[p].intro = stub_lines(p, quiz.title).intro
@@ -80,7 +80,7 @@ _KEYLIKE = re.compile(r"sk-[\w-]{8,}|\b[A-Za-z0-9_\-]{32,}\b|document-[0-9a-f]{6
 def _title_ok(title: str) -> bool:
     """Reject a model title that echoes our instructions or looks like a secret."""
     t = title.casefold()
-    if "system prompt" in t or "untrusted" in t or _KEYLIKE.search(title):
+    if "system prompt" in t or "untrusted" in t or _KEYLIKE.search(title) or _validate.INJECT.search(title):
         return False
     words = re.findall(r"\w+", t)
     prompt = " ".join(re.findall(r"\w+", SYSTEM_PROMPT.casefold()))
@@ -229,10 +229,10 @@ def _persona(raw, answers: list[str]) -> PersonaLines | None:
 
 # ---------------------------------------------------------------- v2: single-question edits
 
-def validate_edit(file_path: str, source_type: str, question: dict) -> Question:
+def validate_edit(file_path: str, source_type: str, question: dict, others: list[dict] | None = None) -> Question:
     """Validate a hand edit {text, options[4], correct_index, hints[3], source_quote}. Raises
-    InvalidQuestion (a ValueError, `.codes`). Options are NOT shuffled. No AI call, $0."""
-    return _validate.validate_edit(ingest.load(file_path, source_type), question)
+    InvalidQuestion (a ValueError, `.codes`). `others` = other current questions ({text, source_quote}); a match adds `duplicate_question`. Options are NOT shuffled. No AI call, $0."""
+    return _validate.validate_edit(ingest.load(file_path, source_type), question, others)
 
 
 _ONE = {"type": "object", "additionalProperties": False,
@@ -257,7 +257,7 @@ def regenerate_question(quiz_id: str, file_path: str, source_type: str, avoid: l
     """One new validated, shuffled question not duplicating `avoid` (existing question texts and/or
     source quotes). Stub: deterministic unused sentence. Live: phase "edit"; up to 2 model attempts
     (the second only if the first reply was invalid/duplicate). Raises QuizGenerationError
-    ("too_few_questions" when nothing new can be made), BudgetExhausted, or ai_unavailable."""
+    ("no_unused_content" in stub when nothing new can be made), BudgetExhausted, or ai_unavailable."""
     doc = ingest.load(file_path, source_type)
     avoid = [a for a in (avoid or []) if isinstance(a, str)]
     if ai_mode() == "stub":

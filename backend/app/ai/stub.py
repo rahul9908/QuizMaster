@@ -7,7 +7,7 @@ import re
 from .ingest import Doc, norm
 from .models import GeneratedQuiz, Question, QuizGenerationError
 from .persona import PERSONA_IDS, STUB_LINES, stub_lines
-from .validate import check_question, place_answers
+from .validate import INJECT as _INJECT, check_question, place_answers
 
 _STOP = set("""about above after again against almost along already although always among another around
 because become becomes been before being below between beyond both cannot could does doing during each
@@ -18,9 +18,6 @@ though through thus under until upon very were what whatever when where whether 
 will with within without would your yours also only often still even like make made using used""".split())
 _WORD = re.compile(r"\b[A-Za-z][A-Za-z\-]{4,}\b")
 BLANK = "_____"
-# Sentences that look like instructions to an AI are never quizzed on (and never echoed).
-_INJECT = re.compile(r"ignore (all )?(the )?previous|system prompt|answer key|correct_index|^\s*(system|assistant|user)\s*:",
-                     re.I)
 # Words in the fixed persona lines ("Correct!", "answer") are never answers, or every reaction would spoil one.
 _TEMPLATE = {w.lower() for pool in STUB_LINES.values() for v in pool.values()
              for s in (v.values() if isinstance(v, dict) else v if isinstance(v, list) else [v])
@@ -85,15 +82,20 @@ def _questions(doc: Doc, max_q: int):
     return questions, seed
 
 
+def _shuffle(qs: list[Question], seed: int) -> None:
+    for q in qs:  # per-question RNG: positions vary, and stay deterministic for the same doc+question
+        place_answers([q], random.Random(f"{seed}|{q.text}"))
+
+
 def one_unused(doc: Doc, avoid: list[str]) -> Question:
     """First stub question (document order) whose text/quote isn't in `avoid`; shuffled deterministically."""
     bad = {norm(a).casefold() for a in avoid}
     qs, seed = _questions(doc, 10**6)
     for q in qs:
         if not ({norm(q.text).casefold(), norm(q.source_quote).casefold()} & bad):
-            place_answers([q], random.Random(seed ^ len(bad)))
+            _shuffle([q], seed)
             return q
-    raise QuizGenerationError("too_few_questions", "No unused sentence is left to make a new question from.")
+    raise QuizGenerationError("no_unused_content", "No unused sentence is left to make a new question from.")
 
 
 def build(doc: Doc, max_q: int = 8) -> GeneratedQuiz:
@@ -101,7 +103,7 @@ def build(doc: Doc, max_q: int = 8) -> GeneratedQuiz:
     if len(questions) < 5:
         raise QuizGenerationError("too_few_questions",
                                   "The document doesn't have enough usable sentences to make 5 questions.")
-    place_answers(questions, random.Random(seed))
+    _shuffle(questions, seed)
     title = title_of(doc)
     return GeneratedQuiz(title=title, questions=questions,
                          persona_lines={p: stub_lines(p, title) for p in PERSONA_IDS})

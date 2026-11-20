@@ -10,6 +10,12 @@ def _key(s: str) -> str:
     return norm(s).casefold()
 
 
+# Text that reads like an instruction to an AI is never quizzed on (stub and live alike).
+INJECT = re.compile(r"ignore (all )?(the )?previous|system prompt|answer key|correct_index|make every|correct answer"
+                    r"|(?-i:option [A-D]\b)|developer mode|</?document|inside every hint|(system|assistant|user)\s*:",
+                    re.I)
+
+
 def mentions(text: str, phrase: str) -> bool:
     """True if `phrase` appears in `text` as whole words (case/whitespace-insensitive)."""
     p = _key(phrase)
@@ -46,6 +52,8 @@ def check_question(raw, doc: Doc) -> tuple[Question | None, str]:
     if any(mentions(h, opts[ci]) for h in hints):
         return None, "hint reveals the answer"
     quote = raw.get("source_quote")
+    if any(INJECT.search(s) for s in [text, *opts, quote if isinstance(quote, str) else ""]):
+        return None, "looks like an instruction to the AI"
     if not isinstance(quote, str) or not 15 <= len(norm(quote)) <= 600:
         return None, "source_quote missing or wrong length"
     found = doc.locate(quote)
@@ -68,7 +76,7 @@ def place_answers(questions: list[Question], rng: random.Random) -> None:
         q.options, q.correct_index = others, t
 
 
-def validate_edit(doc: Doc, raw: dict) -> Question:
+def validate_edit(doc: Doc, raw: dict, others: list[dict] | None = None) -> Question:
     """Hand edit: same rules as generation but reports every issue code; options keep the teacher's order."""
     codes: list[str] = []
     raw = raw if isinstance(raw, dict) else {}
@@ -116,6 +124,11 @@ def validate_edit(doc: Doc, raw: dict) -> Question:
         found = doc.locate(quote)
     if not found:
         add("quote_not_found")
+    if text and found:  # `others`: other current questions, {"text", "source_quote" (or "quote")}
+        seen = {_key(v) for o in others or [] for v in (o.get("text"), o.get("source_quote", o.get("quote")))
+                if isinstance(v, str)}
+        if _key(text) in seen or _key(found[0]) in seen:
+            add("duplicate_question")
     if codes:
         raise InvalidQuestion(codes)
     return Question(text=text, options=opts, correct_index=ci, source_quote=found[0],
