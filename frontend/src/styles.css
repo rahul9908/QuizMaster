@@ -282,7 +282,11 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
 .owner.corner { position: absolute; top: var(--s3); right: var(--s3); }
 .quizzes > li.card { position: relative; }
 .quizzes > li.card h3 { padding-right: 5.5rem; }
-.headrow { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); }
+.headrow { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; }
+.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.segmented button { margin: 0; border: 0; border-radius: 0; background: transparent; color: var(--muted); min-height: 32px; padding: 0 var(--s3); font-size: 14px; }
+.segmented button + button { border-left: 1px solid var(--line); }
+.segmented button.on { background: var(--text); color: #fff; }
 .whoname { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .side .who button { max-width: 100%; }
 @media (max-width: 719px) { .whoname { display: block; max-width: 4.5rem; } }

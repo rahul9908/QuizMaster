@@ -251,3 +251,8 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Decisions: kept window.confirm for Regenerate all and for finishing with unanswered questions (irreversible; native dialog is keyboard-accessible). Copy-link clipboard failure now shows the URL in a toast instead of a text field. Upload has no byte-level progress (fetch cannot report it): busy state, then a toast and scroll/highlight of the new card.
 - Verified: build, docker rebuild, Edge screenshots (library, quiz, leaderboard) 1280 and 375 light: no console errors, no horizontal scroll. Play screen, shortcuts and drag-drop not exercised (would create data / need real file drop).
 - AI mistakes caught: mobile tab labels wrapped mid-word ("Leaderboar/d"), found in the screenshot, fixed with 11px/no letter-spacing; screenshot script waited on the old "Edit quiz" button that now lives in the menu.
+
+## 2026-11-20T14:00Z - backend-agent: quiz owner_username
+- Task: `POST /api/quizzes` accepts optional form field `username`; stored as `quizzes.owner_username` (nullable, added in schema + idempotent migration); exposed on every Quiz object (list, detail, share page share the same `quiz_out`).
+- Decisions: validated inside `_receive_upload` before the file is written, so a bad/unknown username leaves no stray file or row; reuses `normalize_username` and the existing PLAYER_NOT_FOUND/INVALID_USERNAME codes; form `max_fields` raised 1 to 2. Informational only: grants no rights (edit_key still does).
+- AI mistakes: none found.

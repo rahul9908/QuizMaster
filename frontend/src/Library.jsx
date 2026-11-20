@@ -9,6 +9,8 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
   const [err, setErr] = useState(null);
   const [starting, setStarting] = useState(null); // quiz id whose start panel is open
   const [fresh, setFresh] = useState(null); // just-uploaded quiz id: scrolled to and highlighted
+  const [filter, setFilter] = useState(() => { try { return localStorage.getItem('qm_lib_filter') || 'all'; } catch { return 'all'; } });
+  function pickFilter(f) { setFilter(f); try { localStorage.setItem('qm_lib_filter', f); } catch { /* ignore */ } }
 
   async function load() {
     try {
@@ -40,22 +42,35 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
     return () => clearTimeout(t);
   }, [fresh]);
 
+  const shown = (quizzes || []).filter((q) =>
+    filter === 'all' ? true : filter === 'mine' ? !!getEditKey(q.id) : !getEditKey(q.id));
+
   return (
     <>
-      <Upload onUploaded={async (id) => { await load(); setFresh(id); }} health={health} />
+      <Upload user={user} onUploaded={async (id) => { await load(); setFresh(id); }} health={health} />
       <HowItWorks />
       <section>
-        <h2>Library</h2>
+        <div className="headrow">
+          <h2>Library</h2>
+          <div className="segmented" role="group" aria-label="Show quizzes">
+            {[['all', 'All'], ['mine', 'My quizzes'], ['shared', 'Shared']].map(([v, label]) => (
+              <button key={v} type="button" aria-pressed={filter === v} className={filter === v ? 'on' : ''} onClick={() => pickFilter(v)}>{label}</button>
+            ))}
+          </div>
+        </div>
         <Err error={err} />
         {!quizzes && !err && <Skel rows={3} label="Loading quizzes" />}
         {quizzes && quizzes.length === 0 && <p className="meta">No quizzes yet. Upload a file to start.</p>}
+        {quizzes && quizzes.length > 0 && shown.length === 0 && (
+          <p className="meta">{filter === 'mine' ? 'You haven’t uploaded any quizzes yet.' : 'No shared quizzes from others yet.'}</p>
+        )}
         <ul className="quizzes">
-          {quizzes?.map((q) => (
+          {shown.map((q) => (
             <li key={q.id} id={'quiz-' + q.id} className={'card' + (fresh === q.id ? ' fresh' : '')}>
               {getEditKey(q.id) && <Owner className="corner" />}
               <h3>{q.title}</h3>
               <p className="meta">
-                {q.source_filename} - {new Date(q.created_at).toLocaleDateString()}
+                {q.owner_username ? <>by <strong>{getEditKey(q.id) ? 'you' : q.owner_username}</strong> - </> : null}{q.source_filename} - {new Date(q.created_at).toLocaleDateString()}
               </p>
               {q.status === 'processing' && <p className="status" aria-live="polite" title="The quizmaster is writing questions">Processing</p>}
               {q.status === 'failed' && <Failed quiz={q} user={user} onRetried={load} />}
@@ -186,7 +201,7 @@ function PlayButton({ quiz, user, onPlay, onStart }) {
 const MAX_BYTES = 10 * 1024 * 1024;
 const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
-function Upload({ onUploaded, health }) {
+function Upload({ user, onUploaded, health }) {
   const input = useRef(null);
   const [file, setFile] = useState(null);
   const [drag, setDrag] = useState(false);
@@ -211,6 +226,7 @@ function Upload({ onUploaded, health }) {
     if (!file) return;
     const form = new FormData();
     form.append('file', file);
+    if (user) form.append('username', user);
     setBusy(true);
     setErr(null);
     try {
@@ -296,6 +312,7 @@ export function QuizPage({ quizId, user, onPlay, onLibrary }) {
         <>
           <div className="headrow"><h2>{quiz.title}</h2>{getEditKey(quiz.id) && <Owner />}</div>
           <p className="meta">
+            {quiz.owner_username && <>by <strong>{getEditKey(quiz.id) ? 'you' : quiz.owner_username}</strong> - </>}
             {quiz.status === 'ready' && <>{quiz.question_count} questions</>}
             {quiz.hints_per_attempt != null && <> - {quiz.hints_per_attempt} hints</>}
           </p>
