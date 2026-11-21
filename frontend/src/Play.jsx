@@ -101,25 +101,6 @@ export default function Play({ attemptId, onFinished, onLeave }) {
     setErr(null);
   }
 
-  // Shortcuts: 1-4 select, Enter submit, H hint. Latest closure kept in a ref so the listener is bound once.
-  const keys = useRef(null);
-  keys.current = (e) => {
-    if (!att || e.ctrlKey || e.metaKey || e.altKey) return;
-    const cur = att.questions[idx];
-    if (!cur || cur.answer || busy) return;
-    const t = e.target;
-    if (t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.tagName === 'INPUT' && t.type !== 'radio')) return;
-    if (/^[1-4]$/.test(e.key) && Number(e.key) <= cur.options.length) setSelected(Number(e.key) - 1);
-    else if ((e.key === 'h' || e.key === 'H') && att.hints_total > 0 && att.hints_remaining > 0) hint(cur);
-    else if (e.key === 'Enter' && selected !== null && t.tagName !== 'BUTTON') answer({ preventDefault() {} }, cur);
-    else return;
-    e.preventDefault();
-  };
-  useEffect(() => {
-    const on = (e) => keys.current(e);
-    window.addEventListener('keydown', on);
-    return () => window.removeEventListener('keydown', on);
-  }, []);
 
   if (loadErr)
     return (
@@ -171,7 +152,6 @@ export default function Play({ attemptId, onFinished, onLeave }) {
                   {a && i === a.correct_index && ' ✓ (correct)'}
                   {a && i === a.selected_index && i !== a.correct_index && ' ✕ (yours)'}
                 </span>
-                {!a && i < 4 && <kbd aria-hidden="true">{i + 1}</kbd>}
               </label>
             );
           })}
@@ -188,13 +168,13 @@ export default function Play({ attemptId, onFinished, onLeave }) {
         {!a && (
           <div className="actions">
             <Btn type="submit" variant="primary" icon="check" disabled={selected === null || !!busy}
-              title={selected === null ? 'Select an answer first' : 'Enter'}>{busy === 'answer' ? 'Checking...' : 'Submit'} <kbd aria-hidden="true">Enter</kbd></Btn>
+              title={selected === null ? 'Select an answer first' : undefined}>{busy === 'answer' ? 'Checking...' : 'Submit'}</Btn>
             {att.attempt_number > 1 && <p className="meta">Practice round: not ranked, no hints. Your first attempt is the one that counts.</p>}
             {att.hints_total > 0 && (
               <Btn icon="hint" onClick={() => hint(q)} disabled={!!busy || att.hints_remaining <= 0}
                 title={att.hints_remaining <= 0 ? 'No hints left' : 'Press H'}
                 aria-label={`Hint, ${att.hints_remaining} of ${att.hints_total} left`}>
-                {busy === 'hint' ? 'Getting hint...' : `Hint ${att.hints_remaining}/${att.hints_total}`} <kbd aria-hidden="true">H</kbd>
+                {busy === 'hint' ? 'Getting hint...' : `Hint ${att.hints_remaining}/${att.hints_total}`}
               </Btn>
             )}
           </div>
