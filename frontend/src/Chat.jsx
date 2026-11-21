@@ -144,7 +144,7 @@ export default function QuizChat({ attemptId, voice, onMood, name }) {
             <Ico n="mic" />
           </button>
         )}
-        <button type="submit" className="primary" disabled={off || !text.trim()} aria-label="Send"><Ico n="send" /></button>
+        <button type="submit" className="primary" disabled={off || !text.trim()} aria-label="Send" title={!text.trim() ? 'Type a question first' : 'Send'}><Ico n="send" /></button>
       </form>
     </div>
   );

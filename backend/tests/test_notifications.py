@@ -18,7 +18,7 @@ def test_ready_and_attempt_finished_exclude_uploader(client):
     qid = ready_quiz(client)
     key = client.last_edit_key
     play(client, qid, "alice")
-    play(client, qid, "owner1", key=key)  # uploader attempt: no notification
+    play(client, qid, "uploader", key=key)  # uploader attempt: no notification
     r = query(client, [(qid, key)])
     assert r.status_code == 200
     ns = r.json()["notifications"]

@@ -442,3 +442,12 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Fixed: a failure with no billed AI call (checked in the ledger) gives quotas back like any free failure; the source quote must share a content word (5-letter stem) with the correct answer; the filter strips invisible/combining characters, maps more Greek letters and catches those phrasings; chat drops a whole line that contains an instruction.
 - Test fixtures used "answer0".."answer5" that were not in their quotes; they now use a word from the quote. 273 + 131 tests pass. Adversarial fixtures and scripts added under tests/adversarial/.
 - Still needs keys: real-model steering resistance and question quality.
+
+## 2026-11-21 06:20 UTC - frontend-agent: UX/accessibility pass
+- Audited every screen at 1280px and 390px with mocked API routes (script checked horizontal scroll, touch targets, unnamed controls, text contrast). No dark theme exists, so only light was audited; adding one was out of scope for a small, safe pass.
+- Fixed: text contrast (--ok, --bad darkened; AI label and chat accents use the darker accent) so all text is at least 4.5:1; phone touch targets of 44px for the profile button and menu, All/Mine/Shared filter, voice toggle and selects; right/wrong answers now carry a check or cross mark plus text, not only colour; Prev/Next explain why they are disabled; chat Send explains why it is disabled; page title updates per screen and focus moves to the page on screen change.
+- Already fine and left alone: labelled icon buttons (delete, profile, help), Escape closing menus, Enter submitting forms, keyboard 1-4 / H / Enter in play, friendly grey "Refreshing" for blips, aria-live answer feedback.
+- AI mistake caught: the first audit run showed my CSS for the filter buttons lost to a later rule (specificity by order), so 32px buttons stayed on phones; found by measuring in the browser, fixed by adding the rule at the end of the stylesheet.
+
+## 2026-11-21T06:50Z - main session: the owner is the uploading name, not the browser
+- User: switching to another username on the same browser still made you the quiz owner. The edit key is now stored with the name that uploaded it; other names on that browser don't see owner controls and their attempts rank normally. The server decides "uploader" by owner_username (edit key only for quizzes made before uploads needed a name). 274 tests pass.

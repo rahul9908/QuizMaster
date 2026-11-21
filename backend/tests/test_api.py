@@ -400,13 +400,13 @@ def test_uploader_key_attempts_excluded_from_leaderboard(make_client):
     c = make_client()
     r = upload_txt(c, ip="10.7.7.7")
     qid = wait_quiz(c, r.json()["id"])["id"]
-    for user, ip, key in (("owner", "10.7.7.7", r.json()["edit_key"]), ("guest", "10.7.7.7", None)):
+    for user, ip, key in (("uploader", "10.7.7.7", r.json()["edit_key"]), ("guest", "10.7.7.7", None)):
         s = start(c, qid, user, ip=ip, key=key).json()
         q = s["questions"][0]
         c.post(f"/api/attempts/{s['attempt_id']}/answers", headers=tok(s),
                json={"question_id": q["id"], "selected_index": 0})
     assert [e["username"] for e in c.get("/api/leaderboard").json()["entries"]] == ["guest"]
-    p = c.get("/api/players/owner").json()
+    p = c.get("/api/players/uploader").json()
     assert p["total_correct"] == 0 and p["attempts"][0]["counts_for_leaderboard"] is False
     assert p["attempts"][0]["correct"] == 1 and p["attempts"][0]["attempt_id"].startswith("a_")
     assert c.get("/api/players/guest").json()["attempts"][0]["counts_for_leaderboard"] is True

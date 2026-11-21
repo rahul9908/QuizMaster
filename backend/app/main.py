@@ -901,7 +901,10 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
             raise ApiError(409, "QUIZ_NOT_READY", "This quiz can't be played yet.", {"status": quiz["status"]})
         number = conn.execute("SELECT COALESCE(MAX(attempt_number), 0) + 1 FROM attempts "
                               "WHERE player_id=? AND quiz_id=?", (player["id"], quiz_id)).fetchone()[0]
-        is_uploader = key_matches(quiz["edit_key_hash"], edit_key) or quiz["owner_username"] == name
+        # The owner is the name that uploaded it; another name on the same browser plays (and ranks) normally.
+        # Quizzes from before uploads needed a name fall back to the edit key.
+        is_uploader = (quiz["owner_username"] == name if quiz["owner_username"]
+                       else key_matches(quiz["edit_key_hash"], edit_key))
         # "Up to 3 hints per quiz": the first attempt gets the quiz's hints (never more than 3); practice
         # attempts get none (the answers were already shown in the first one).
         hints = min(3, quiz["hints_per_attempt"]) if number == 1 else 0

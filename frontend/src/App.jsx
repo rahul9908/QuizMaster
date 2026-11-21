@@ -91,6 +91,16 @@ export default function App() {
     setView({ name });
   }
 
+  // Screen change: update the tab title and move focus to the page so keyboard and screen-reader users start at the top.
+  const mainRef = useRef(null);
+  const first = useRef(true);
+  const TITLES = { library: 'Library', leaderboard: 'Leaderboard', me: 'My history', cost: 'Cost', play: 'Quiz', results: 'Results', edit: 'Edit quiz', quiz: 'Quiz', notfound: 'Not found' };
+  useEffect(() => {
+    document.title = (user ? TITLES[view.name] || '' : 'Sign in') + ' - The Quizmaster';
+    if (first.current) { first.current = false; return; }
+    mainRef.current?.focus({ preventScroll: true });
+  }, [view.name, view.quizId, view.attemptId, !user]);
+
   let body;
   if (checking) body = <Skel rows={3} />;
   else if (!user) body = <Login onLogin={login} initialError={restoreErr} />;
@@ -144,7 +154,7 @@ export default function App() {
         )}
         {!user && health?.ai_mode === 'stub' && <p className="notice">Demo mode (no AI key)</p>}
         {healthErr && <p className="meta" aria-live="polite">Connecting…</p>}
-        <main>{body}</main>
+        <main ref={mainRef} tabIndex={-1}>{body}</main>
       </div>
       <ToastHost />
     </div>

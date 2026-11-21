@@ -131,16 +131,28 @@ const PK = 'qm_player_key:';
 export const getPlayerKey = (name) => { try { return localStorage.getItem(PK + String(name).trim().toLowerCase()); } catch { return null; } };
 export const savePlayerKey = (name, key) => { try { localStorage.setItem(PK + String(name).trim().toLowerCase(), key); } catch { /* ignore */ } };
 
-// Edit keys (quiz owner): localStorage key per quiz id. Lost with browser data; the server cannot recover it.
-export const saveEditKey = (quizId, key) => localStorage.setItem('qm_editkey:' + quizId, key);
-export const getEditKey = (quizId) => localStorage.getItem('qm_editkey:' + quizId);
+// Edit keys (quiz owner): kept per quiz id together with the username that uploaded it, so another name signed
+// in on the same browser is not the owner. Lost with browser data; the server cannot recover it.
+const currentUser = () => { try { return (localStorage.getItem('qm_username') || '').trim().toLowerCase(); } catch { return ''; } };
+export const saveEditKey = (quizId, key) =>
+  localStorage.setItem('qm_editkey:' + quizId, JSON.stringify({ key, owner: currentUser() }));
+function readEditKey(raw) {
+  try { const v = JSON.parse(raw); if (v && typeof v.key === 'string') return v; } catch { /* a key saved before owners were recorded */ }
+  return raw ? { key: raw, owner: '' } : null;
+}
+export const getEditKey = (quizId) => {
+  const v = readEditKey(localStorage.getItem('qm_editkey:' + quizId));
+  return v && (!v.owner || v.owner === currentUser()) ? v.key : null;
+};
 
-// localStorage records no upload time, so "newest 50" means the last 50 entries found.
+// localStorage records no upload time, so "newest 50" means the last 50 entries found. Only the signed-in name's quizzes.
 export function ownedQuizKeys() {
   const out = [];
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (k.startsWith('qm_editkey:')) out.push({ quiz_id: k.slice(11), edit_key: localStorage.getItem(k) });
+    if (!k.startsWith('qm_editkey:')) continue;
+    const key = getEditKey(k.slice(11));
+    if (key) out.push({ quiz_id: k.slice(11), edit_key: key });
   }
   return out.slice(-50);
 }

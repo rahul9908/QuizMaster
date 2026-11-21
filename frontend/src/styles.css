@@ -535,3 +535,15 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
 .chat-mark { flex: none; display: inline-grid; place-items: center; width: 1.4rem; height: 1.4rem; border-radius: 50%; font-size: 0.8rem; font-weight: 700; }
 .chat-missed .right .chat-mark { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
 .chat-missed .wrong .chat-mark { color: var(--bad); background: var(--bad-bg); }
+
+/* ---- UX/a11y pass ---- */
+:root { --ok: #256d35; --bad: #c02d2d; } /* darker for 4.5:1 text on the tinted backgrounds */
+main:focus { outline: none; } /* focus lands here on screen change; not an interactive control */
+.ai-label, .chat-qn, .chat-qx { color: var(--accent-hover); }
+@media (max-width: 719px) {
+  .profile-btn, .profile-menu button, .segmented button, .voice-toggle { min-height: 44px; }
+  .voice-toggle { width: 44px; }
+  .segmented button { min-width: 44px; }
+  select { min-height: 44px; }
+  .chat-form button { min-height: 44px; }
+}

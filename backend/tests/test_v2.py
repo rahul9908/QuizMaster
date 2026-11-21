@@ -165,7 +165,7 @@ def test_overall_best_prefers_fewer_hints_and_skips_uploader(client):
     s = play(client, qid, "hinty", 2)
     client.post(f"/api/attempts/{s['attempt_id']}/questions/{s['questions'][4]['id']}/hint", headers=tok(s))
     play(client, qid, "hinty", 2)
-    play(client, qid, "owner1", 5, key=owner(client)["X-Edit-Key"])  # uploader key: excluded
+    play(client, qid, "uploader", 5, key=owner(client)["X-Edit-Key"])  # uploader key: excluded
     entries = client.get("/api/leaderboard").json()["entries"]
     assert [e["username"] for e in entries] == ["hinty"] and entries[0]["total_correct"] == 2
 
@@ -178,10 +178,10 @@ def test_quiz_leaderboard_ranks_ties_uploader_and_hidden(client):
     c = play(client, qid, "ccc", 4)
     play(client, qid, "ccc", 4)                          # second attempt, same score
     start(client, qid, "ghost", ip="10.0.0.5")           # no answers, not finished: hidden
-    own = play(client, qid, "boss", 5, key=owner(client)["X-Edit-Key"])  # uploader: listed, rank null, last
+    own = play(client, qid, "uploader", 5, key=owner(client)["X-Edit-Key"])  # uploader: listed, rank null, last
     entries = client.get(f"/api/quizzes/{qid}/leaderboard").json()["entries"]
     got = [(e["rank"], e["display_name"]) for e in entries]
-    assert got == [(1, "ccc"), (2, "aaa"), (3, "bbb"), (None, "boss")], got  # ccc (2) is practice
+    assert got == [(1, "ccc"), (2, "aaa"), (3, "bbb"), (None, "uploader")], got  # ccc (2) is practice
     assert entries[-1]["counts_for_leaderboard"] is False and entries[0]["counts_for_leaderboard"] is True
     assert "ghost" not in str(entries) and "correct_index" not in str(entries)
     assert len(client.get(f"/api/quizzes/{qid}/leaderboard?limit=2").json()["entries"]) == 2
@@ -801,3 +801,11 @@ def test_owner_name_never_ranks_on_own_quiz(client):
 def test_malformed_upload_is_a_400(client):
     r = client.post("/api/quizzes", content=b"garbage", headers={"content-type": "multipart/form-data; boundary=x"})
     assert r.status_code in (400, 422), r.text
+
+
+def test_another_name_on_the_owners_browser_is_a_normal_player(client):
+    from tests.conftest import owner, ready_quiz, start
+    qid = ready_quiz(client)                                  # uploaded as "uploader"
+    key = owner(client)["X-Edit-Key"]
+    assert start(client, qid, "second_name", key=key).status_code == 201   # same browser, edit key still sent
+    assert client.get("/api/players/second_name").json()["attempts"][0]["counts_for_leaderboard"] is True

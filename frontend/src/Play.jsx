@@ -168,8 +168,8 @@ export default function Play({ attemptId, onFinished, onLeave }) {
                 />
                 <span>
                   {opt}
-                  {a && i === a.correct_index && ' (correct)'}
-                  {a && i === a.selected_index && i !== a.correct_index && ' (yours)'}
+                  {a && i === a.correct_index && ' ✓ (correct)'}
+                  {a && i === a.selected_index && i !== a.correct_index && ' ✕ (yours)'}
                 </span>
                 {!a && i < 4 && <kbd aria-hidden="true">{i + 1}</kbd>}
               </label>
@@ -215,8 +215,8 @@ export default function Play({ attemptId, onFinished, onLeave }) {
       </form>
 
       <nav className="card" aria-label="Questions">
-        <Btn icon="back" onClick={() => goTo(idx - 1)} disabled={idx === 0 || !!busy}>Prev</Btn>
-        <Btn icon="next" onClick={() => goTo(idx + 1)} disabled={idx === total - 1 || !!busy}>Next</Btn>
+        <Btn icon="back" onClick={() => goTo(idx - 1)} disabled={idx === 0 || !!busy} title={idx === 0 ? 'This is the first question' : undefined}>Prev</Btn>
+        <Btn icon="next" onClick={() => goTo(idx + 1)} disabled={idx === total - 1 || !!busy} title={idx === total - 1 ? 'This is the last question' : undefined}>Next</Btn>
         <Btn
           variant={answered === total ? 'primary' : undefined}
           icon="flag"
