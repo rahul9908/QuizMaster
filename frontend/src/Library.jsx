@@ -23,9 +23,9 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
     }
   }
 
-  // Live library: quizzes uploaded by anyone appear within seconds; every 2 s while one is being made.
+  // Real-time library: quizzes from anyone appear at once (live stream); a slow refresh is the fallback.
   const anyProcessing = quizzes?.some((q) => q.status === 'processing' || q.regenerating);
-  useLive(load, anyProcessing ? 2000 : 10000, [anyProcessing]);
+  useLive(load, anyProcessing ? 5000 : 30000, [anyProcessing], 'library');
 
   useEffect(() => {
     if (!fresh) return;

@@ -37,6 +37,7 @@ class Settings:
     chat_per_attempt: int = 10                          # answered questions per finished attempt
     chat_rate: tuple[int, int] = (60, 3600)             # chat messages per IP
     chat_global_rate: tuple[int, int] = (600, 3600)     # chat messages, all IPs together
+    events_per_ip: int = 20                             # open live-update streams per client IP
     xai_chat_voice: bool = False                        # chat replies spoken by xAI (else the free browser voice)
 
     @property
@@ -72,6 +73,7 @@ def load_settings() -> Settings:
         chat_per_attempt=max(0, int(env("CHAT_MESSAGES_PER_ATTEMPT", "10"))),
         chat_rate=parse_rate(env("CHAT_RATE_LIMIT", "60/hour")),
         chat_global_rate=parse_rate(env("CHAT_GLOBAL_LIMIT", "600/hour")),
+        events_per_ip=max(1, int(env("EVENTS_PER_IP", "20"))),
         xai_chat_voice=env("XAI_CHAT_VOICE", "0").strip().lower() in ("1", "true", "yes"),
         upload_timeout_s=float(env("UPLOAD_TIMEOUT_S", "60")),
         trusted_proxies=tuple(p.strip() for p in env("TRUSTED_PROXIES", "").split(",") if p.strip()),

@@ -20,12 +20,12 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, StrictInt
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import db, worker
+from app import db, events, worker
 from app.config import Settings, load_settings
 
 log = logging.getLogger("quizmaster")
@@ -1332,6 +1332,37 @@ def quizmaster_chat(attempt_id: str, body: ChatIn, request: Request, conn=Depend
             "remaining": max(0, s.chat_per_attempt - used)}
 
 
+@api.get("/events")
+async def live_events(request: Request):
+    """Server-sent events: tells the browser within half a second when the library or the leaderboards
+    changed, so every open page updates instantly. Carries no data; the page re-reads what it shows."""
+    st = request.app.state
+    ip = client_ip(request)
+    if not st.streams.acquire(ip):
+        raise ApiError(429, "RATE_LIMITED", "Too many live connections from this address.", {"limit": "events"})
+
+    async def stream():
+        try:
+            last, quiet = events.snapshot(), 0
+            yield "retry: 3000\n: connected\n\n"  # the browser reconnects after 3 s if the stream drops
+            while not await request.is_disconnected():
+                await asyncio.sleep(0.5)
+                now = events.snapshot()
+                changed = [c for c in now if now[c] != last[c]]
+                last = now
+                if changed:
+                    quiet = 0
+                    yield "".join(f"event: {c}\ndata: {now[c]}\n\n" for c in changed)
+                elif (quiet := quiet + 1) >= 30:  # a comment every 15 s keeps proxies from closing the stream
+                    quiet = 0
+                    yield ": ping\n\n"
+        finally:
+            st.streams.release(ip)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 @api.post("/notifications/query", response_model=NotificationsOut)
 def query_notifications(body: NotificationsIn, request: Request, conn=Depends(get_db)):
     request.app.state.limiter.hit(f"notif:{client_ip(request)}", *request.app.state.settings.notifications_rate,
@@ -1499,6 +1530,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     app = FastAPI(title="The Quizmaster", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.settings = s
     app.state.limiter = RateLimiter()
+    app.state.streams = events.Connections(s.events_per_ip)
     app.state.edit_lock = threading.Lock()
     app.state.edit_busy = set()  # quiz ids with a question edit in flight
     app.include_router(api)
@@ -1530,4 +1562,5 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return _err(500, "INTERNAL_ERROR", "Something went wrong.")
 
     app.add_middleware(UploadBodyLimit, max_bytes=s.upload_max_bytes + MULTIPART_SLACK, max_mb=s.upload_max_mb)
+    app.add_middleware(events.ChangeNotifier)
     return app

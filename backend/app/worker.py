@@ -13,7 +13,7 @@ import threading
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 
-from app import db
+from app import db, events
 
 log = logging.getLogger("quizmaster.worker")
 
@@ -137,6 +137,7 @@ class Generator:
                     db.notify(conn, quiz_id, "quiz_failed", data={"failure_code": code, "retryable": code in RETRYABLE})
         finally:
             conn.close()
+            events.bump("library", "boards")  # ready, failed or a new version: open pages update now
 
 
 def _failure(e: Exception) -> tuple[str, str]:

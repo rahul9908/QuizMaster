@@ -218,11 +218,11 @@ function Leaderboard({ user, quizId, onSelect }) {
   const [qErr, setQErr] = useState(null);
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
-  useLive(() => api('/quizzes').then((d) => setQuizzes(d.quizzes.filter((q) => q.status === 'ready')), setQErr), 30000);
+  useLive(() => api('/quizzes').then((d) => setQuizzes(d.quizzes.filter((q) => q.status === 'ready')), setQErr), 60000, [], 'library');
   useEffect(() => { setData(null); setErr(null); }, [quizId]);
-  // Live: everyone's new scores appear within a few seconds, without a reload.
+  // Real time: anyone's new score appears at once (live stream), with a slow refresh as a fallback.
   useLive(() => api(quizId ? `/quizzes/${encodeURIComponent(quizId)}/leaderboard?limit=100` : '/leaderboard?limit=100')
-    .then((d) => { setData(d); setErr(null); }, (e) => setData((old) => { if (!old) setErr(e); return old; })), 8000, [quizId]);
+    .then((d) => { setData(d); setErr(null); }, (e) => setData((old) => { if (!old) setErr(e); return old; })), 30000, [quizId], 'boards');
   const label = (q) =>
     quizzes.filter((o) => o.title === q.title).length > 1 ? `${q.title} (${new Date(q.created_at).toLocaleString()})` : q.title;
   const known = !quizId || quizzes.some((q) => q.id === quizId);
@@ -321,7 +321,7 @@ function QuizBoard({ quizId, mine }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
   useLive(() => api(`/quizzes/${quizId}/leaderboard?limit=100`)
-    .then((d) => { setData(d); setErr(null); }, (e) => setData((old) => { if (!old) setErr(e); return old; })), 8000, [quizId]);
+    .then((d) => { setData(d); setErr(null); }, (e) => setData((old) => { if (!old) setErr(e); return old; })), 30000, [quizId], 'boards');
   return (
     <section>
       <h3>This quiz <LiveDot /></h3>

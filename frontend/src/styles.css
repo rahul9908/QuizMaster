@@ -475,4 +475,5 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
 .live-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); animation: live-pulse 2s ease-in-out infinite; }
 @keyframes live-pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .live-dot::before { animation: none; } }
-
+.live-dot.off { color: var(--muted); }
+.live-dot.off::before { background: var(--faint); animation: none; }

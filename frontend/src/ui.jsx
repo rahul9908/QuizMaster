@@ -1,30 +1,45 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import Ico from './icons.jsx';
+import { onChange, onStatus } from './live.js';
 
 // Toasts: any module calls toast('text'); <ToastHost/> (mounted once) shows it in an aria-live region.
 const bus = new EventTarget();
 export const toast = (text, ms = 3500) => bus.dispatchEvent(new CustomEvent('toast', { detail: { text, ms } }));
 // Soft light-blue glow around the whole screen while anything on the page is in the
 // "AI working" state (.ai-working). Decorative only; the in-card label carries the meaning.
-// Keeps a view live for everyone: calls `load` now, then every `ms` while the tab is visible (hidden tabs
-// make no requests), and once more as soon as the tab is shown again. `deps` restart the cycle.
-export function useLive(load, ms, deps = []) {
+// Keeps a view live for everyone: loads now, re-loads the moment the server says `channel` changed
+// (any user's action, via the shared live stream), and also every `ms` as a fallback. Hidden tabs wait and
+// catch up as soon as they are shown again. `deps` restart the cycle.
+export function useLive(load, ms, deps = [], channel = null) {
   const ref = useRef(load);
   ref.current = load;
   useEffect(() => {
-    let timer;
-    const tick = () => { if (document.visibilityState === 'visible') ref.current(); };
-    const shown = () => { if (document.visibilityState === 'visible') ref.current(); };
+    let stale = false;
+    let soon = 0;
+    const run = () => {
+      if (document.visibilityState !== 'visible') { stale = true; return; }
+      stale = false;
+      ref.current();
+    };
+    const changed = () => { clearTimeout(soon); soon = setTimeout(run, 150); }; // coalesce bursts of changes
+    const shown = () => { if (document.visibilityState === 'visible') run(); };
     ref.current();
-    timer = setInterval(tick, ms);
+    const timer = setInterval(run, ms);
+    const off = channel ? onChange(channel, changed) : () => {};
     document.addEventListener('visibilitychange', shown);
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', shown); };
-  }, [ms, ...deps]);
+    return () => { clearInterval(timer); clearTimeout(soon); off(); document.removeEventListener('visibilitychange', shown); };
+  }, [ms, channel, ...deps]);
 }
 
-// A small "Live" marker for views that update by themselves.
+// "Live" marker: green while the real-time connection is up, grey while it reconnects.
 export function LiveDot() {
-  return <span className="live-dot" title="Updates automatically">Live</span>;
+  const [on, setOn] = useState(false);
+  useEffect(() => onStatus(setOn), []);
+  return (
+    <span className={'live-dot' + (on ? '' : ' off')} title={on ? 'Updates instantly' : 'Reconnecting; refreshing every few seconds'}>
+      {on ? 'Live' : 'Connecting'}
+    </span>
+  );
 }
 
 export function ScreenGlow() {

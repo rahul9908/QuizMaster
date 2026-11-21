@@ -400,6 +400,9 @@ Anyone (no edit key). A player asks the owner to retry a failed quiz. Body `{ "u
 ```
 `already: true` (status 200) when this player already asked since the quiz last failed; no new notification is made. After the quiz fails again they may ask again. Creates a `retry_requested` notification for the owner. Errors: 404 `PLAYER_NOT_FOUND`, 404 `QUIZ_NOT_FOUND`, 409 `QUIZ_NOT_RETRYABLE` (quiz is not `failed`, or its failure can't be fixed by retrying; `details.status`, `details.failure_code`), 422 `INVALID_USERNAME` / `VALIDATION_ERROR`, 429 `RATE_LIMITED` (`retry_requests`).
 
+### GET /api/events
+Server-sent events (`text/event-stream`) for real-time pages. Sends `event: library` when quizzes change (upload, generation finished or failed, regeneration, retry, settings) and `event: boards` when scores change (an answer or a finish); `data` is a version number. Carries no quiz or score data: the page re-reads the view it shows. A `: ping` comment every 15 s keeps the connection open; `retry: 3000` tells the browser to reconnect after 3 s. At most `EVENTS_PER_IP` (default 20) open streams per client IP; more get 429 `RATE_LIMITED` (`details.limit: "events"`).
+
 ### POST /api/notifications/query
 Owner inbox. Body (max 50 quizzes; `since_id` optional, >= 0):
 ```json

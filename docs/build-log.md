@@ -389,3 +389,9 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Comments: internal shorthand ("ponytail:") and process notes ("owned by ai-agent", "user-approved") rewritten as plain explanations of limits and trade-offs. Removed the outdated, unverified INSTRUCTIONS.md.
 - Verified: 254 backend tests; live, History and chat browser suites.
 
+## 2026-11-21T00:19Z - main session: real-time library and leaderboards (server-sent events)
+- Every successful write bumps an in-memory version per channel (`library` for quiz changes, `boards` for answers and finishes; the generation worker bumps both when a quiz becomes ready or fails). `GET /api/events` streams to each open tab which channel changed, checked twice a second; the page then re-reads only that view, so the stream carries no data and needs no authorisation. Per-IP stream cap (`EVENTS_PER_IP`, 20), heartbeat every 15 s, the browser reconnects by itself. nginx serves the stream unbuffered with a 1-hour read timeout; uvicorn's concurrency cap is raised to 1,000 because each open tab holds one cheap stream. Polling stays as a slow fallback (30-60 s). The "Live" marker is green while the stream is connected.
+- Measured through nginx: an upload reaches open pages in 0.03 s, an answer in 0.37 s. Real browser test with a separate watcher: another user's upload appeared in 0.9 s and turned Ready by itself; another player's score appeared on the leaderboard in 0.1 s.
+- AI mistake caught: a test streamed `/api/events` through the in-process test client, which can't close the stream, so the suite hung; the stream is now checked over real HTTP instead.
+- Verified: 257 backend tests; real-time browser test; live/History/chat suites.
+
