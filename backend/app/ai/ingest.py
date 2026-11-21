@@ -123,12 +123,22 @@ def _mult(m, n):
             m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5]]
 
 
-def _white(op: bytes, vals: list) -> bool:
-    if op in (b"g", b"sc", b"scn") and len(vals) == 1:
+_DEVICE = {"/DeviceGray": 1, "/DeviceRGB": 3, "/DeviceCMYK": 4}
+
+
+def _white(op: bytes, vals: list, space: str = "/DeviceGray") -> bool:
+    """White fill. sc/scn values only mean a colour in a Device colour space: in a named space (a spot colour,
+    ICC profile, pattern) "1" is usually full ink, not white, so those never count as hidden."""
+    if op in (b"sc", b"scn"):
+        n = _DEVICE.get(space)
+        if n is None or len(vals) != n:
+            return False
+        op = {1: b"g", 3: b"rg", 4: b"k"}[n]
+    if op == b"g" and len(vals) == 1:
         return vals[0] >= 0.99
-    if op in (b"rg", b"sc", b"scn") and len(vals) == 3:
+    if op == b"rg" and len(vals) == 3:
         return min(vals) >= 0.99
-    if op in (b"k", b"sc", b"scn") and len(vals) == 4:
+    if op == b"k" and len(vals) == 4:
         return max(vals) <= 0.01
     return False
 
@@ -143,7 +153,7 @@ def _page_text(page) -> str:
         return page.extract_text() or ""
     cs = ContentStream(contents, page.pdf)
     ops, dropped = [], False
-    gs = {"tr": 0, "white": False, "cm": [1, 0, 0, 1, 0, 0]}
+    gs = {"tr": 0, "white": False, "cm": [1, 0, 0, 1, 0, 0], "cs": "/DeviceGray"}
     stack, tf, tm = [], 12.0, [1, 0, 0, 1, 0, 0]
     for operands, op in cs.operations:
         try:
@@ -158,8 +168,10 @@ def _page_text(page) -> str:
             gs["cm"] = _mult(nums, gs["cm"])
         elif op == b"Tr" and nums:
             gs["tr"] = int(nums[0])
+        elif op == b"cs" and operands:
+            gs["cs"] = str(operands[0])  # fill colour space for later sc/scn
         elif op in (b"g", b"rg", b"k", b"sc", b"scn") and (nums or op in (b"sc", b"scn")):
-            gs["white"] = _white(op, nums)
+            gs["white"] = _white(op, nums, gs["cs"])
         elif op == b"Tf" and len(operands) >= 2:
             try:
                 tf = float(operands[1])

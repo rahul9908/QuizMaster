@@ -117,3 +117,11 @@ def test_pdf_hidden_text_dropped(write, hidden):
 def test_pdf_visible_after_restore_kept(write):
     extra = "q 1 g Q BT /F1 10 Tf 40 300 Td (VISIBLEWORD after restore.) Tj ET"
     assert "VISIBLEWORD" in ingest.load(write("v.pdf", make_pdf(["x"], extra=extra)), "pdf").text
+
+
+def test_spot_colour_at_full_ink_is_not_white():
+    from app.ai.ingest import _white
+    assert not _white(b"scn", [1.0], "/CS0")            # a named (spot/ICC) colour: 1 = full ink
+    assert _white(b"scn", [1.0], "/DeviceGray")          # Device gray 1 = white
+    assert _white(b"g", [1.0]) and _white(b"rg", [1, 1, 1]) and _white(b"k", [0, 0, 0, 0])
+    assert not _white(b"rg", [0, 0, 0])
