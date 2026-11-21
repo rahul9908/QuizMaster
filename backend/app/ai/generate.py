@@ -53,7 +53,7 @@ def generate_quiz(quiz_id: str, file_path: str, source_type: str, filename: str 
             except Exception:  # chat then indexes lazily on first use
                 log.warning("chat indexing failed for %s", quiz_id, exc_info=True)
         quiz = stub.build(doc) if mode == "stub" else _live(quiz_id, doc, filename, phase, avoid_quotes)
-        _no_spoilers(quiz, filename)
+        _no_spoilers(quiz, filename, doc.text)
     except BaseException:
         budget.record_quiz(quiz_id, mode, "failed")
         raise
@@ -67,7 +67,7 @@ def file_title(filename: str | None) -> str:
     return stem or "Your document"
 
 
-def _no_spoilers(quiz: GeneratedQuiz, filename: str | None) -> None:
+def _no_spoilers(quiz: GeneratedQuiz, filename: str | None, text: str = "") -> None:
     """Title and intros are shown before play: neither may name a correct answer. Only the
     document-derived parts are checked (title, intro), not the fixed reaction templates."""
     answers = [q.options[q.correct_index] for q in quiz.questions]
@@ -76,9 +76,11 @@ def _no_spoilers(quiz: GeneratedQuiz, filename: str | None) -> None:
         return any(mentions(s, a) for a in answers)
 
     if leaks(quiz.title) or not _title_ok(quiz.title):
-        quiz.title = file_title(filename)
-        if leaks(quiz.title) or not _title_ok(quiz.title):
-            quiz.title = "Your document"
+        # Fall back to the document's topic words, then a readable file name, then a plain label.
+        topic = _validate.topic_title(text, answers)
+        named = file_title(filename)
+        quiz.title = next((t for t in (topic, named) if t and _readable(t) and not leaks(t) and _title_ok(t)),
+                          "Your document")
         for p in PERSONA_IDS:  # the stub/fallback intros embed the old title
             quiz.persona_lines[p].intro = stub_lines(p, quiz.title).intro
     for p, pl in quiz.persona_lines.items():
@@ -88,6 +90,12 @@ def _no_spoilers(quiz: GeneratedQuiz, filename: str | None) -> None:
 
 
 _KEYLIKE = re.compile(r"sk-[\w-]{8,}|\b[A-Za-z0-9_\-]{32,}\b|document-[0-9a-f]{6,}", re.I)
+
+
+def _readable(title: str) -> bool:
+    """A title made of real words, not a random file name like "xb68fjp6phg218db"."""
+    words = re.findall(r"[^\W\d_]{3,}", title)
+    return bool(words) and not re.search(r"\d", "".join(words)) and not re.search(r"[A-Za-z]*\d[A-Za-z\d]{5,}", title)
 
 
 def _title_ok(title: str) -> bool:

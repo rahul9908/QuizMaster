@@ -58,6 +58,18 @@ def _content(s: str) -> set[str]:
     return {w for w in re.findall(r"\w+", s.casefold()) if w not in _STOP and len(w) > 2}
 
 
+def topic_title(text: str, avoid: list[str] = ()) -> str:
+    """A title from what the document is about: its two most frequent topic words ("Cells and Energy"), skipping
+    any word that is a correct answer, so the title never gives one away. "" if nothing stands out."""
+    blocked = set().union(*(_content(a) for a in avoid)) if avoid else set()
+    counts = {}
+    for w in re.findall(r"[^\W\d_]{4,}", text.casefold()):
+        if w not in _STOP and w not in blocked:
+            counts[w] = counts.get(w, 0) + 1
+    top = [w for w, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])) if n >= 2][:2]
+    return " and ".join(w.capitalize() for w in top)
+
+
 def _overlap(text: str, option: str) -> float:
     """Share of the option's content words that also appear in `text`."""
     o = _content(option)

@@ -470,3 +470,6 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Bug found while designing: `owner_username` alone made the name that matches it "the uploader" (unranked). With a seeded label that would silently unrank a real player; the check now needs an edit key hash too (uploads always set both).
 - Test conftest sets `SEED_FILE=""` so the shipped quizzes don't appear in every test.
 - Initial seed exported from a copy of the live DB file (docker compose cp; the live DB was never written).
+
+## 2026-11-21T08:30Z - main session: quiz titles come from the document's topic
+- User: titles should be generated from the document's topic. Live mode already asks the model for a title; when that title is unusable (gives away an answer, looks like an instruction or a key), the fallback is now the document's two most frequent topic words ("Cells and Energy"), skipping answer words, then a readable file name, then "Your document". Random file names like "xb68fjp6phg218db.pdf" are never used. Demo mode uses the same topic title instead of the first 70 characters. 281 tests pass.

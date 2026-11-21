@@ -208,9 +208,9 @@ def test_stub_title_and_intro_never_reveal_answer(write):
     quiz = ai.generate_quiz("H3", write("c.txt", "\n".join(SENTENCES)), "txt", filename="cell_notes.txt")
     answers = [q.options[q.correct_index] for q in quiz.questions]
     assert not any(mentions(quiz.title, a) for a in answers)
-    assert quiz.title == "cell notes"
+    assert quiz.title  # the document's topic words (or the file name), never an answer
     for p, pl in quiz.persona_lines.items():  # only the fixed template + safe title
-        assert pl.intro == stub_lines(p, "cell notes").intro
+        assert pl.intro == stub_lines(p, quiz.title).intro
 
 
 def test_no_spoilers_unit():
@@ -232,7 +232,8 @@ def test_no_spoilers_unit():
 def test_live_bad_title_falls_back_to_filename(write, live, title):
     live(FakeOpenRouter([(200, model_reply(_good(), title=title), 0.001)]))
     quiz = ai.generate_quiz("T1", write("c.txt", "\n".join(SENTENCES)), "txt", filename="Biology 101.txt")
-    assert quiz.title == "Biology 101"
+    answers = [q.options[q.correct_index] for q in quiz.questions]
+    assert quiz.title != title and quiz.title and not any(mentions(quiz.title, a) for a in answers)  # topic or file name
 
 
 def test_answer_positions_independent(write):

@@ -7,7 +7,7 @@ import re
 from .ingest import Doc, norm
 from .models import GeneratedQuiz, Question, QuizGenerationError
 from .persona import PERSONA_IDS, STUB_LINES, stub_lines
-from .validate import INJECT as _INJECT, check_question, place_answers
+from .validate import INJECT as _INJECT, check_question, place_answers, topic_title
 
 _STOP = set("""about above after again against almost along already although always among another around
 because become becomes been before being below between beyond both cannot could does doing during each
@@ -24,7 +24,11 @@ _TEMPLATE = {w.lower() for pool in STUB_LINES.values() for v in pool.values()
              for w in _WORD.findall(s)}
 
 
-def title_of(doc: Doc) -> str:
+def title_of(doc: Doc, answers: list[str] = ()) -> str:
+    """The document's topic ("Cells and Energy"), or its opening words if no topic word repeats."""
+    topic = topic_title(doc.text, answers)
+    if topic:
+        return topic
     t = doc.text[:70]
     return (t.rsplit(" ", 1)[0] if len(doc.text) > 70 and " " in t else t) or "Untitled document"
 
@@ -104,6 +108,6 @@ def build(doc: Doc, max_q: int = 8) -> GeneratedQuiz:
         raise QuizGenerationError("too_few_questions",
                                   "The document doesn't have enough usable sentences to make 5 questions.")
     _shuffle(questions, seed)
-    title = title_of(doc)
+    title = title_of(doc, [q.options[q.correct_index] for q in questions])
     return GeneratedQuiz(title=title, questions=questions,
                          persona_lines={p: stub_lines(p, title) for p in PERSONA_IDS})
