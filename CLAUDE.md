@@ -1,5 +1,7 @@
 # The Quizmaster
 
+> **Here to run or review the app?** Follow [README.md](README.md): `./start.sh` (Windows: `.\start.ps1`), then `./scripts/smoke.sh` to check it. Everything below is the project's build history and workflow rules, written for the original build sessions. You don't need it to run, test or review the app.
+
 HoloTutor engineering take-home. The full brief is at `C:\Users\rahul\Downloads\The-Quizmaster.html`. Read it when a requirement is unclear.
 
 ## What we're building
