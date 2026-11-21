@@ -490,6 +490,9 @@ Overall spend against budget.
 ```
 `remaining_usd` = min(local budget − spent, provider-reported remaining when known, today's share − spent today). `daily_limit_usd` is `null` when `AI_DAILY_BUDGET_SHARE` is 1 (no daily cap). `blocked` = guard refuses new calls.
 
+### DELETE /api/quizzes/{id}
+Owner only (header `X-Edit-Key`). Removes the quiz for everyone: questions, attempts, scores, chat and the uploaded file. 204 on success; a missing or wrong key gets the same 404 as an unknown quiz; 409 `QUIZ_BUSY` while it is being made or edited. Its AI spend stays in the budget ledger.
+
 ### GET /api/costs/quizzes
 The Cost page: the summary above plus every quiz (newest first) with what its AI work used, from the ledger of every call.
 ```json
@@ -509,7 +512,7 @@ The Cost page: the summary above plus every quiz (newest first) with what its AI
 
 ## Not in v2
 
-- Quiz deletion, auth/passwords, recovering a lost edit key, restoring a superseded question version.
+- Auth/passwords, recovering a lost edit key, restoring a superseded question version.
 
 ### POST /api/attempts/{attempt_id}/chat
 After finishing, the player can ask the attempt's quizmaster about the document (feedback, "explain question 3", anything in the document). Header `X-Attempt-Token`. Body:

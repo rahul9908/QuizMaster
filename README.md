@@ -4,6 +4,14 @@ Upload a PDF or text file and a quizmaster with a personality turns it into a 5â
 
 Three original quizmasters, drawn in SVG and animated with CSS: **The Archivist** (a theatrical librarian), **Captain Quizbeard** (a pirate quiz-show host) and **Professor Deadpan** (a dry, unimpressed lecturer). They react to every answer with a mood (happy, excited on a streak, sad, proud, disappointed) and speak with an xAI voice, or the browser's own voice when no xAI key is set.
 
+## Known limits
+
+- **No passwords.** A username belongs to the browser that first claimed it (a secret key kept in that browser). Another browser can't sign in as that name, but clearing your browser data loses the name's key.
+- **Rate limits live in memory.** Per-IP limits reset when the server restarts, and there is a single server process (see "What breaks first").
+- **A second account can play your own quiz** and rank on it; the owner's own name never ranks, but that can't be enforced across accounts without real logins.
+- **Deleting a quiz removes its scores** for everyone (its AI spend stays in the cost ledger).
+- **Real-model quality is untested until keys are added.** Without keys the app runs in demo mode: questions are simple fill-in-the-blank sentences from the document, not AI-written.
+
 ## Run it
 
 You need **Docker** (Docker Desktop on macOS and Windows, or Docker Engine with the Compose plugin on Linux; Compose v2.24 or newer). Nothing else: no Python, Node or database to install. It runs on Windows, macOS (Intel and Apple Silicon) and Linux.
@@ -41,6 +49,8 @@ docker compose up --build
 docker compose build backend
 docker compose run --rm --no-deps backend python -m pytest -q
 ```
+
+**Smoke test** (against a running app; free in demo mode): `./scripts/smoke.sh` or `.\scripts\smoke.ps1` (set `BASE_URL` if not on 8080). It uploads, plays, finishes and deletes a throwaway quiz, one line per step.
 
 Every setting is listed and explained in `.env.example`. The API contract is in `docs/api.md`, and a timestamped log of how it was built is in `docs/build-log.md`.
 
@@ -85,6 +95,8 @@ Every setting is listed and explained in `.env.example`. The API contract is in 
 ### What one quiz actually cost
 
 From the app's own ledger (`ai_calls` table, `GET /api/quizzes/{id}/cost`), 8 quizzes made during development on OpenRouter's free model `nvidia/nemotron-3.5-super-vl:free`:
+
+Costs are the provider-reported usage (or list prices when none is reported), as recorded by the app. They are not read from your provider bill.
 
 - **Make:** median 1 AI call per quiz, about 1,000 input and 10,000 output tokens. **$0.00** on the free model. At the price fallbacks in `.env.example` ($0.10 / $0.50 per million tokens in/out) that is about **$0.005 per quiz**. Input is capped at 40,000 characters of document (about 10,000 tokens) however long the file is, so a 300-page PDF costs about the same as a short one.
 - **Play:** **$0 of AI** for questions and hints (written at upload). Voice with xAI: every quizmaster line is shared by all quizzes and synthesized once, so all 48 lines cost about **$0.05 once, ever**, then $0 for every quiz and every play. Chat replies use the browser's voice by default. Chat: one small call per answered question, at most 10 per attempt.

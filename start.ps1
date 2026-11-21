@@ -5,7 +5,9 @@
 #   .\start.ps1 logs     follow the logs
 #   .\start.ps1 test     run the test suite in Docker
 param([string]$Command = "start")
-$ErrorActionPreference = "Stop"
+# "Continue", not "Stop": Windows PowerShell 5.1 treats any warning a native command writes to stderr (Docker
+# often prints some) as a fatal error under "Stop". Failures are caught by the $LASTEXITCODE checks instead.
+$ErrorActionPreference = "Continue"
 Set-Location -Path $PSScriptRoot
 
 function Fail($msg) { Write-Host "Error: $msg" -ForegroundColor Red; exit 1 }

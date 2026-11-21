@@ -454,3 +454,12 @@ Milestones for setup, decisions, and submission. Times in UTC.
 
 ## 2026-11-21T07:20Z - main session: usernames keep their capitals
 - User wanted case in usernames. Chosen (user): keep capitals for display ("Rahul"), compare without case (COLLATE NOCASE plus a unique NOCASE index), so "rahul"/"RAHUL" can't pose as "Rahul". Stored names are used for owners, attempts and notifications whatever capitals are typed. 275 tests pass.
+
+## 2026-11-21T07:40Z - backend-agent: CI workflow and smoke scripts
+- Added .github/workflows/tests.yml (backend pytest via backend/pytest.ini, which already covers tests and app/ai/tests; frontend `npm ci` + `vite build`; no secrets, stub mode) and scripts/smoke.sh + scripts/smoke.ps1 (health, two throwaway players, upload, wait ready, hint, answer all, finish, leaderboard check, delete with the edit key). Why: evaluators and CI get a one-command end-to-end check that leaves no quiz behind.
+- Verified from a clean clone on a throwaway compose project (port 8094, stub mode): both scripts pass 10/10 steps.
+- Mistakes caught by running: (1) the first test document made the stub fail `too_few_questions` because its longest word repeated in every sentence (stub uses the longest unique word as the answer), fixed with a long random word per sentence; (2) native Windows curl can't read msys /tmp paths for `-F file=@`, fixed by running the script from its temp dir with a relative path.
+
+## 2026-11-21T07:55Z - main session: evaluator-style run before keys
+- release-agent cloned from GitHub into an empty folder and followed the README with the start scripts. start.sh (start, stop, restart, test, reset) passed; start.ps1/start.cmd failed on Windows PowerShell 5.1 because $ErrorActionPreference="Stop" turns Docker's stderr warnings into a fatal error. Fixed (Continue; exit codes are checked) and re-run from a clean clone: started and healthy.
+- Added: GitHub Actions (backend tests + frontend build, no secrets), scripts/smoke.sh and scripts/smoke.ps1 (10-step player journey, both passed), README "Known limits" and a cost-source line, DELETE documented in docs/api.md.
