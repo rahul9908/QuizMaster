@@ -165,14 +165,20 @@ def upload_limits(s: Settings, ip: str) -> list:
 
 
 def _refund_failed(st, ip: Optional[str], free: bool) -> None:
-    """A quiz that failed does not use the player's upload quota. The app-wide AI job token is given back only
-    when nothing was spent; a paid failure still counts there, so a document built to fail can't loop for free.
+    """A quiz that failed before any AI call (too short, scanned, duplicate...) gives back the player's upload
+    quota and the app-wide AI job token, up to 30 such refunds per IP a day. A failure after the AI was called
+    cost money, so it keeps counting everywhere: a document built to fail can't loop paid calls.
     ponytail: refunds the newest token of each key, not this job's exact one; same count either way."""
+    if not free:
+        return
+    st.limiter.refund("ai_jobs")
     if ip:
+        try:
+            st.limiter.hit(f"failed_refund:{ip}", 30, 86400, "failed_refunds")
+        except ApiError:
+            return
         for key, *_ in upload_limits(st.settings, ip):
             st.limiter.refund(key)
-    if free:
-        st.limiter.refund("ai_jobs")
 
 
 def regen_limits(s: Settings, quiz_id: str, ip: str) -> list:
@@ -812,7 +818,10 @@ async def upload_quiz(request: Request):
 
 async def _receive_upload(request: Request, s: Settings):
     """Receive + validate the file; returns (client filename, stored path, ext, owner, sha256). No DB row yet."""
-    form = await request.form(max_files=1, max_fields=2)
+    try:
+        form = await request.form(max_files=1, max_fields=2)
+    except (ValueError, KeyError, AssertionError) as e:
+        raise ApiError(400, "BAD_REQUEST", "The upload could not be read.") from e
     upload = form.get("file")
     if not isinstance(upload, UploadFile) or not upload.filename:
         raise ApiError(422, "VALIDATION_ERROR", "Send one file in the 'file' field.",
@@ -884,7 +893,7 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
     attempt_id = new_id("a")
     with db.tx(conn):  # BEGIN IMMEDIATE: number allocation and question snapshot can't race a swap
         player = require_player(conn, name, player_key)
-        quiz = conn.execute("SELECT status, version, edit_key_hash, hints_per_attempt FROM quizzes WHERE id=?",
+        quiz = conn.execute("SELECT status, version, edit_key_hash, hints_per_attempt, owner_username FROM quizzes WHERE id=?",
                             (quiz_id,)).fetchone()
         if not quiz:
             raise ApiError(404, "QUIZ_NOT_FOUND", "Quiz not found.")
@@ -892,7 +901,7 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
             raise ApiError(409, "QUIZ_NOT_READY", "This quiz can't be played yet.", {"status": quiz["status"]})
         number = conn.execute("SELECT COALESCE(MAX(attempt_number), 0) + 1 FROM attempts "
                               "WHERE player_id=? AND quiz_id=?", (player["id"], quiz_id)).fetchone()[0]
-        is_uploader = key_matches(quiz["edit_key_hash"], edit_key)  # wrong key: silently ignored
+        is_uploader = key_matches(quiz["edit_key_hash"], edit_key) or quiz["owner_username"] == name
         # "Up to 3 hints per quiz": the first attempt gets the quiz's hints (never more than 3); practice
         # attempts get none (the answers were already shown in the first one).
         hints = min(3, quiz["hints_per_attempt"]) if number == 1 else 0

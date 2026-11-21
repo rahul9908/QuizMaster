@@ -3,6 +3,8 @@
 `ai` is the app.ai module, or None if it can't be imported.
 Everything reads `worker.ai` at call time so tests can swap in a fake.
 """
+import contextlib
+import os
 import hashlib
 import json
 import logging
@@ -121,7 +123,10 @@ class Generator:
             except Exception as e:
                 code, reason = _failure(e)
                 original = getattr(e, "original_id", None)
-                if self.on_free_failure:  # a failed quiz does not use the player's quota
+                if code not in RETRYABLE and not regen:  # nothing can use the file again
+                    with contextlib.suppress(OSError):
+                        os.remove(path)
+                if self.on_free_failure:
                     self.on_free_failure(ip, code in FREE_FAILURES)
                 log.warning("quiz %s %s failed: %s (%s)", quiz_id, "regeneration" if regen else "generation",
                             code, type(e).__name__)

@@ -429,3 +429,10 @@ Milestones for setup, decisions, and submission. Times in UTC.
 
 ## 2026-11-21T04:10Z - main session: quizzes need a signed-in name
 - Upload without a username now gets 401 SIGN_IN_REQUIRED (and the name's player key is still required), so every quiz has an owner shown in the library and the Cost page. Tests updated to upload as a signed-in "uploader". 264 tests pass.
+
+## 2026-11-21T05:30Z - main session: pre-submission security review fixes
+- security-agent found the new quota refund too generous: every failed quiz gave the per-IP upload quota back, so one IP could upload without limit (failed files also stayed on disk) and paid failures could reach the app-wide cap and lock others out. Fixed: only failures before any AI call are refunded, at most 30 per IP a day; files that can never be retried are deleted when the quiz fails.
+- The owner's own username never ranks on their quiz (before: only the browser holding the edit key was excluded).
+- A malformed upload body now gets 400, not 500.
+- Not changed (documented): delete then re-upload of the same document is possible but bounded by the upload limits; a second account on your own quiz can't be stopped without real accounts; the cost page is public (no keys).
+- release-agent: clean-machine run passed; README and docs/api.md limits corrected. 269 tests pass.

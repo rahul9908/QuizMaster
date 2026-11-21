@@ -788,3 +788,16 @@ def test_owner_deletes_quiz_with_its_scores(client):
 def test_upload_needs_a_signed_in_name(client):
     r = client.post("/api/quizzes", files={"file": ("n.txt", b"Some text. " * 40, "text/plain")})
     assert r.status_code == 401 and r.json()["error"]["code"] == "SIGN_IN_REQUIRED"
+
+
+
+def test_owner_name_never_ranks_on_own_quiz(client):
+    from tests.conftest import ready_quiz, start
+    qid = ready_quiz(client)                                  # uploaded as "uploader"
+    assert start(client, qid, "uploader").status_code == 201  # no edit key sent
+    assert client.get("/api/players/uploader").json()["attempts"][0]["counts_for_leaderboard"] is False
+
+
+def test_malformed_upload_is_a_400(client):
+    r = client.post("/api/quizzes", content=b"garbage", headers={"content-type": "multipart/form-data; boundary=x"})
+    assert r.status_code in (400, 422), r.text
