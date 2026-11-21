@@ -137,8 +137,6 @@ Roughly in order, here's how it came together:
 
 ## Where AI Messed Up
 
-AI wrote most of the code. It also wrote most of the bugs. Every one of these really happened.
-
 **It deleted 90% of a real PDF.** The hidden-text filter read a print spot colour at full ink (`scn 1`) as white, so a 2-page article about dogs shrank to 236 characters and failed as "too short". I caught it by uploading the file to a clean test copy and comparing the raw text with the filtered text. Now only true white counts as hidden.
 
 **The voice could never have played.** The Content-Security-Policy had no `media-src`, so the browser silently blocked every xAI clip. A browser test that fails on console errors caught it before any xAI key even existed.
