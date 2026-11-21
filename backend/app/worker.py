@@ -32,6 +32,9 @@ FAILURE_CODES = {
 
 
 FREE_FAILURES = {"scanned", "encrypted", "corrupt", "empty", "too_short", "too_many_pages", "duplicate"}
+# quiz id -> "reading" | "writing" while its job runs, for the upload progress bar.
+# ponytail: in-memory (one backend process); move to a DB column if the backend ever runs several workers.
+STAGE: dict[str, str] = {}
 RETRYABLE ={"ai_unavailable", "too_few_questions", "interrupted", "internal_error", "budget_exhausted"}
 
 
@@ -107,6 +110,7 @@ class Generator:
         conn = db.connect(self.db_path)
         original = None
         spent_before = _spent(conn, quiz_id)
+        STAGE[quiz_id] = "reading"
         try:
             try:
                 if ai is None:
@@ -125,6 +129,7 @@ class Generator:
                             other = conn.execute("SELECT id, duplicate_of FROM quizzes WHERE text_sha256=?",
                                                  (fp,)).fetchone()
                             raise DuplicateDocument(other and (other["duplicate_of"] or other["id"]))
+                        STAGE[quiz_id] = "writing"  # text read and checked: the AI call is next
                     extra = {"on_document": claim}
                 quiz = ai.generate_quiz(quiz_id, path, source_type, filename=row[0] if row else None, **extra)
                 _store(conn, quiz_id, quiz, regen)
@@ -151,6 +156,7 @@ class Generator:
                     )
                     db.notify(conn, quiz_id, "quiz_failed", data={"failure_code": code, "retryable": code in RETRYABLE})
         finally:
+            STAGE.pop(quiz_id, None)
             conn.close()
             events.bump("library", "boards")  # ready, failed or a new version: open pages update now
 

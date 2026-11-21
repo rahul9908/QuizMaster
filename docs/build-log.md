@@ -498,3 +498,9 @@ Milestones for setup, decisions, and submission. Times in UTC.
 ## 2026-11-21T15:01Z: Evaluator-style install test, smoke fix, budget defaults
 - Fresh clone + README steps on a spare port with real keys: start.sh healthy, but the live smoke test failed (provider content filter refused the random-word document). Smoke scripts now upload a short real paragraph plus a unique line. Live and stub smoke 10/10; spent $0.0027.
 - Defaults now match the approved $1.50 per provider (code, .env.example, README, api.md); test_budget updated. 293 tests pass.
+
+## 2026-11-21T15:40Z: URLs per screen, upload progress bar, info box, third seed quiz
+- Every screen has its own URL (/history, /cost, /edit/<id>, /play/<id>, /results/<id>); reload and back work. /results/<id> reopens the attempt, which shows results.
+- Upload card turns into a progress bar with % and the current step. The server reports the real stage (queued, reading, writing; in-memory in the worker, one process); the % inside a stage is an estimate because the AI call gives no progress.
+- How it works is now a blue info paragraph above Upload.
+- Seed adds the Data Structures quiz (exported from the local app; the other two unchanged, no keys in the file). 294 tests pass.

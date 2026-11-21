@@ -286,6 +286,8 @@ def quiz_out(row) -> dict:
                                 "owner_username", "duplicate_of")} | {
         "location_type": "page" if row["source_type"] == "pdf" else "lines",
         "regenerating": bool(row["regenerating"]),
+        # processing only: "queued" (waiting for a free worker), "reading" the document, "writing" questions
+        "stage": worker.STAGE.get(row["id"], "queued") if row["status"] == "processing" else None,
         "retryable": row["status"] == "failed" and row["failure_code"] in RETRYABLE}
 
 

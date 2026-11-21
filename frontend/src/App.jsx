@@ -15,14 +15,24 @@ import { QuizmasterStage, useVoice, verdictMood } from './Quizmaster.jsx';
 const USER_KEY = 'qm_username';
 const CURRENT_KEY = 'qm_current_attempt';
 
-// Only /quiz/<id> is a real URL; everything else lives at /.
+// Every screen has its own URL (/history, /cost, /edit/<id>, ...), so the address bar, reload and back all work.
+// /results/<id> opens the attempt again: a finished attempt shows its results.
+const PAGES = { '/': 'library', '/history': 'me', '/cost': 'cost' };
 const parsePath = () => {
-  const m = /^\/quiz\/([^/]+)\/?$/.exec(window.location.pathname);
-  if (m) return { name: 'quiz', quizId: decodeURIComponent(m[1]) };
-  if (/^\/leaderboard\/?$/.test(window.location.pathname))
-    return { name: 'leaderboard', quizId: new URLSearchParams(window.location.search).get('quiz') || '' };
-  if (window.location.pathname === '/') return { name: 'library' };
-  return { name: 'notfound' };
+  const path = window.location.pathname.replace(/(.)\/$/, '$1');
+  if (PAGES[path]) return { name: PAGES[path] };
+  if (path === '/leaderboard') return { name: 'leaderboard', quizId: new URLSearchParams(window.location.search).get('quiz') || '' };
+  const m = /^\/(quiz|edit|play|results)\/([^/]+)$/.exec(path);
+  if (!m) return { name: 'notfound' };
+  const id = decodeURIComponent(m[2]);
+  return m[1] === 'quiz' || m[1] === 'edit' ? { name: m[1], quizId: id } : { name: 'play', attemptId: id };
+};
+const pathOf = (v) => {
+  const id = encodeURIComponent(v.quizId || v.attemptId || '');
+  if (v.name === 'leaderboard') return '/leaderboard' + (v.quizId ? '?quiz=' + id : '');
+  if (v.name === 'quiz' || v.name === 'edit' || v.name === 'play') return `/${v.name}/${id}`;
+  if (v.name === 'results') return v.attemptId ? '/results/' + id : '/history';
+  return Object.keys(PAGES).find((k) => PAGES[k] === v.name) || '/';
 };
 
 export function Err({ error }) {
@@ -40,9 +50,7 @@ export default function App() {
   const [view, setViewRaw] = useState(parsePath);
 
   function setView(v) {
-    let path = '/';
-    if (v.name === 'quiz') path = '/quiz/' + encodeURIComponent(v.quizId);
-    if (v.name === 'leaderboard') path = '/leaderboard' + (v.quizId ? '?quiz=' + encodeURIComponent(v.quizId) : '');
+    const path = pathOf(v);
     if (window.location.pathname + window.location.search !== path) window.history.pushState(null, '', path);
     setViewRaw(v);
   }
@@ -111,7 +119,7 @@ export default function App() {
         attemptId={view.attemptId}
         onFinished={(result) => {
           localStorage.removeItem(CURRENT_KEY);
-          setView({ name: 'results', result, fromHistory: !!view.fromHistory });
+          setView({ name: 'results', result, attemptId: view.attemptId, fromHistory: !!view.fromHistory });
         }}
         onLeave={() => go('library')}
       />

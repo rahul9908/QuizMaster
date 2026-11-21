@@ -47,8 +47,8 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
 
   return (
     <>
-      <Upload user={user} onUploaded={async (id) => { await load(); setFresh(id); }} health={health} onShow={showQuiz} onEdit={onEdit} />
       <HowItWorks />
+      <Upload user={user} onUploaded={async (id) => { await load(); setFresh(id); }} health={health} onShow={showQuiz} onEdit={onEdit} />
       <section>
         <div className="headrow">
           <h2>Library <LiveDot /></h2>
@@ -108,19 +108,14 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
   );
 }
 
-const HOW_KEY = 'qm_howto_closed';
 function HowItWorks() {
-  const [open, setOpen] = useState(() => !localStorage.getItem(HOW_KEY));
   return (
-    <details className="card how" open={open}
-      onToggle={(e) => { setOpen(e.target.open); if (e.target.open) localStorage.removeItem(HOW_KEY); else localStorage.setItem(HOW_KEY, '1'); }}>
-      <summary>How it works</summary>
-      <ol>
-        <li><strong>Upload</strong> a PDF or text file, up to 300 pages.</li>
-        <li><strong>The quizmaster</strong> writes 5 to 10 questions, each with its source.</li>
-        <li><strong>Play</strong> with up to 3 hints. Your first try counts on the leaderboard.</li>
-      </ol>
-    </details>
+    <p className="info">
+      <Ico n="help" />
+      <span><strong>How it works:</strong> upload a PDF or text file (up to 300 pages) and the quizmaster writes 5 to 10
+        questions, each showing where in your document it came from. Play with up to 3 hints. Your first try at each quiz
+        counts on the leaderboard.</span>
+    </p>
   );
 }
 
@@ -243,6 +238,17 @@ function PlayButton({ quiz, user, onPlay, onStart }) {
   );
 }
 
+// Upload progress: [start %, end %, seconds to get most of the way]. The server reports the stage; the % inside a
+// stage is an estimate (the AI call gives no progress), so it eases toward the stage's end and never goes back.
+const RANGE = { uploading: [0, 10, 2], queued: [10, 15, 10], reading: [15, 30, 3], writing: [30, 95, 12], ready: [100, 100, 1] };
+const STEP = {
+  uploading: 'Uploading your file',
+  queued: 'Waiting for a free quizmaster',
+  reading: 'Reading your document',
+  writing: 'Writing questions and checking each one against your document',
+  ready: 'Your quiz is ready',
+};
+
 const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 function Upload({ user, onUploaded, health, onShow, onEdit }) {
@@ -254,6 +260,40 @@ function Upload({ user, onUploaded, health, onShow, onEdit }) {
   const [err, setErr] = useState(null);
   const [bad, setBad] = useState(null); // client-side validation message
   const [dup, setDup] = useState(null); // { quiz_id, title, status } of the quiz that already has this document
+  const [job, setJob] = useState(null); // { id, name, stage, since } while a quiz is being made
+  const [pct, setPct] = useState(0);
+  const stage = (st) => setJob((j) => (j && j.stage !== st ? { ...j, stage: st, since: Date.now() } : j));
+  const done = () => { setJob(null); setPct(0); };
+
+  useEffect(() => {
+    if (!job) return;
+    const t = setInterval(() => {
+      const [lo, hi, tau] = RANGE[job.stage];
+      const sec = (Date.now() - job.since) / 1000;
+      setPct((p) => Math.max(p, Math.round(lo + (hi - lo) * (1 - Math.exp(-sec / tau)))));
+    }, 200);
+    return () => clearInterval(t);
+  }, [job]);
+
+  useEffect(() => {
+    if (!job?.id || job.stage === 'ready') return;
+    const id = job.id;
+    const t = setInterval(async () => {
+      try {
+        const q = await api('/quizzes/' + id);
+        if (q.status === 'processing') return stage(q.stage || 'queued');
+        if (q.status === 'ready') {
+          stage('ready');
+          setTimeout(() => { done(); onUploaded(id); }, 1200);
+        } else {
+          done();
+          setBad(q.failure_reason || 'The quizmaster couldn’t make this quiz.');
+          onUploaded(id);
+        }
+      } catch { /* a blip: keep polling */ }
+    }, 1000);
+    return () => clearInterval(t);
+  }, [job?.id, job?.stage]);
 
   // Browser-side check only saves a round trip; the server still validates.
   function choose(f) {
@@ -277,18 +317,19 @@ function Upload({ user, onUploaded, health, onShow, onEdit }) {
     setBusy(true);
     setErr(null);
     setDup(null);
+    setPct(0);
+    setJob({ id: null, name: file.name, stage: 'uploading', since: Date.now() });
     try {
       const r = await api('/quizzes', { method: 'POST', form, player: user });
       saveEditKey(r.id, r.edit_key);
-      toast(`Uploaded ${file.name}. Processing...`);
       setFile(null);
-      input.current.value = '';
-      onUploaded(r.id);
+      setJob((j) => ({ ...j, id: r.id }));
+      stage('queued');
     } catch (e2) {
+      done();
       if (e2.code === 'DUPLICATE_DOCUMENT' && e2.details?.quiz_id) {
         setDup(e2.details);
         setFile(null);
-        input.current.value = '';
       } else {
         setErr(e2);
       }
@@ -297,6 +338,17 @@ function Upload({ user, onUploaded, health, onShow, onEdit }) {
     }
   }
   const dupMine = dup && getEditKey(dup.quiz_id) && dup.status === 'ready';
+
+  if (job) return (
+    <section className="card upload" aria-live="polite">
+      <h2>Making your quiz</h2>
+      <p className="meta">{job.name}</p>
+      <div className="up-bar" role="progressbar" aria-label="Quiz progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <span style={{ width: pct + '%' }} />
+      </div>
+      <p className="progress-step"><strong>{pct}%</strong> · {STEP[job.stage]}</p>
+    </section>
+  );
 
   return (
     <form onSubmit={submit} className={'card upload' + (busy ? ' ai-working' : '')}>
@@ -317,7 +369,6 @@ function Upload({ user, onUploaded, health, onShow, onEdit }) {
       <p className="upload-go">
         <Btn type="submit" variant="primary" icon="upload" disabled={busy || !file} title={!file ? 'Choose a file first' : undefined}>{busy ? 'Uploading...' : 'Upload'}</Btn>
       </p>
-      {busy && <Working text="Uploading…" />}
       {dup && (
         <div className="dup" role="status">
           <p>

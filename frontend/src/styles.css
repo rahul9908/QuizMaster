@@ -222,8 +222,12 @@ input[type="text"], input[type="number"], input:not([type]), select { min-height
 .quizzes h3 { font-size: var(--t4); margin-bottom: var(--s1); }
 .card.fresh { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 .quizzes > li.card { transition: box-shadow 0.2s, border-color 0.2s; }
-.how { padding: var(--s3) var(--s5); }
-.how ol { margin: var(--s2) 0 var(--s1); color: var(--muted); font-size: var(--t2); }
+.info { display: flex; gap: var(--s3); align-items: flex-start; margin: 0 0 var(--s4); padding: var(--s3) var(--s4); background: var(--accent-soft); border: 1px solid #c9d6f5; border-left: 4px solid var(--accent); border-radius: 8px; font-size: var(--t2); line-height: 1.55; color: var(--text); }
+.info svg { flex: none; margin-top: 2px; color: var(--accent); }
+.up-bar { height: 10px; margin: var(--s4) 0 var(--s2); background: var(--line); border-radius: 999px; overflow: hidden; }
+.up-bar span { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width 0.25s ease-out; }
+.progress-step { margin: 0; font-size: var(--t2); color: var(--muted); }
+.progress-step strong { color: var(--text); font-variant-numeric: tabular-nums; }
 .question { font-size: var(--t4); }
 .score { font-size: var(--t6); }
 .status { font-size: var(--t1); margin: var(--s2) 0; }

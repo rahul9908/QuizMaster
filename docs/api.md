@@ -227,9 +227,11 @@ Errors: 404 `QUIZ_NOT_FOUND`.
   "owner_username": "rahul",
   "duplicate_of": null,
   "created_at": "2026-11-20T05:31:00Z",
+  "stage": null,
   "retryable": false
 }
 ```
+`stage`: only while `status` is `processing`: `queued` (waiting for a free worker) | `reading` (reading and checking the document) | `writing` (the AI is writing and the server is checking questions); otherwise `null`. Drives the upload progress bar.
 `owner_username`: string or `null` (anonymous upload or quiz created before this field existed). Informational only; it grants no rights (the `edit_key` does).
 `source_type`: `pdf | txt`. `location_type`: `page` (pdf) | `lines` (txt). `status`: `processing | ready | failed`. `question_count` is 0 unless `ready`. `ai_mode` = mode the quiz was generated in. `version` increments on every whole-quiz regeneration. **Whole-quiz regeneration adds no new `status`**: `status` stays `ready` and `regenerating` is `true` while it runs. Why: the old version stays fully playable meanwhile (no downtime, no stranded players), the swap is one transaction on success, and on failure the old version simply stays. Poll `GET /api/quizzes/{id}` to see `regenerating` flip. `retryable` is `true` only when `status` is `failed` and `failure_code` is one of `ai_unavailable`, `too_few_questions`, `interrupted`, `internal_error`, `budget_exhausted` (see `POST /api/quizzes/{id}/retry`). `duplicate_of` is the id of the quiz that already has this document when this upload failed as a copy (`failure_code: "duplicate"`), else `null`; the UI shows such a copy only to its uploader, with a link to that quiz.
 

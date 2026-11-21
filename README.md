@@ -200,7 +200,7 @@ cd QuizMaster
 ./start.sh            # Windows: double-click start.cmd, or run .\start.ps1
 ```
 
-The script checks that Docker is running, creates `.env` from `.env.example`, builds, waits until the app is healthy, and opens **http://localhost:8080**. The first build takes a few minutes, then starts take seconds. Two base quizzes are already in the library.
+The script checks that Docker is running, creates `.env` from `.env.example`, builds, waits until the app is healthy, and opens **http://localhost:8080**. The first build takes a few minutes, then starts take seconds. Three base quizzes are already in the library.
 
 **2. Keys (optional)**
 
@@ -291,7 +291,7 @@ docker compose run --rm --no-deps backend python -m pytest -q    # tests
 | Notifications | Quiz ready or failed, retry requests, someone finishing your quiz |
 | Your own attempts | Never ranked on your quiz |
 
-**Everyone:** the **Cost** page (model, calls, failures, tokens and spend against each budget, per quiz) and two **base quizzes** in every fresh install: Basic Biology and Unit 3 Space Science.
+**Everyone:** the **Cost** page (model, calls, failures, tokens and spend against each budget, per quiz) and three **base quizzes** in every fresh install: Basic Biology, Unit 3 Space Science, and Data Structures.
 
 ## How I'd Deploy It
 
