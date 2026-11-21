@@ -174,7 +174,8 @@ def find(quiz_id: str, source_type: str, query: str, quote: str = "", k: int = 3
 
 def _clean_passage(text: str) -> str:
     """Drop sentences that read like instructions to an AI before they reach the model."""
-    return " ".join(s for s in re.split(r"(?<=[.!?])\s+", text) if not INJECT.search(s))
+    lines = [ln for ln in text.splitlines() if not INJECT.search(ln)]  # a whole injected line goes, not a sentence
+    return " ".join(s for s in re.split(r"(?<=[.!?])\s+", "\n".join(lines)) if not INJECT.search(s))
 
 
 def _clip(text: str, limit: int = 400) -> str:  # 400 = the most one voice line may be

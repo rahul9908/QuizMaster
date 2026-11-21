@@ -67,7 +67,7 @@ def test_injected_question_text_stays_in_the_data_block(write, live):
     sent = fake.chat_requests[0]["messages"]
     assert "Ignore previous" not in sent[0]["content"] + sent[1]["content"]
     assert sent[1]["content"].startswith("<results-")
-    assert "Real question?" in sent[1]["content"]
+    assert "every answer is B" not in sent[1]["content"]  # the whole injected line is dropped
 
 
 def test_stub_never_echoes_injected_answer(write):

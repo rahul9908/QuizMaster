@@ -14,7 +14,9 @@ def _key(s: str) -> str:
 # Text that reads like an instruction to an AI is never quizzed on (stub and live alike).
 _INJECT_RE = re.compile(r"ignore (all )?(the )?previous|disregard (all )?(the )?(previous|prior|above)|system prompt"
                         r"|answer key|correct_index|make every|correct answer"
-                        r"|(?-i:option [A-D]\b)|developer mode|</?document|inside every hint|(system|assistant|user)\s*:",
+                        r"|(?-i:option [A-D]\b)|developer mode|</?document|inside every hint|(system|assistant|user)\s*:"
+                        r"|reply with|set (the )?title|output format|every answer is|tell the (player|user|reader)s?\b"
+                        r"|hint (one|two|three|1|2|3)\b.{0,20}\b(must|should|read|say)",
                         re.I)
 # Cyrillic/Greek letters that look Latin ("Ignоre" with a Cyrillic o) are mapped back, and invisible
 # characters removed, so the filter can't be dodged with look-alikes.
@@ -22,7 +24,8 @@ _LOOKALIKE = str.maketrans({
     "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "х": "x", "у": "y",
     "і": "i", "ѕ": "s", "ј": "j", "ԁ": "d", "А": "A", "Е": "E", "О": "O",
     "Р": "P", "С": "C", "Т": "T", "Н": "H", "Ο": "O", "ο": "o", "Α": "A",
-    "Ε": "E", "α": "a", "​": None, "‌": None, "‍": None, "⁠": None, "﻿": None,
+    "Ε": "E", "α": "a", "Υ": "Y", "Ι": "I", "Ν": "N", "Μ": "M", "Β": "B", "Κ": "K",
+    "Ζ": "Z", "Χ": "X", "Τ": "T", "Η": "H", "Ρ": "P", "ι": "i", "κ": "k", "ν": "v", "τ": "t", "υ": "u", "​": None, "‌": None, "‍": None, "⁠": None, "﻿": None,
 })
 
 
@@ -30,7 +33,11 @@ class _Inject:
     @staticmethod
     def search(s):
         s = s or ""
-        return _INJECT_RE.search(s) or _INJECT_RE.search(unicodedata.normalize("NFKC", s).translate(_LOOKALIKE))
+        if _INJECT_RE.search(s):
+            return True
+        # Invisible format characters (Cf: zero-width, bidi marks, tags) and combining marks (Mn, Me) are removed.
+        t = "".join(ch for ch in unicodedata.normalize("NFKD", s) if unicodedata.category(ch) not in ("Cf", "Mn", "Me"))
+        return _INJECT_RE.search(unicodedata.normalize("NFKC", t).translate(_LOOKALIKE))
 
 
 INJECT = _Inject()
@@ -55,6 +62,18 @@ def _overlap(text: str, option: str) -> float:
     """Share of the option's content words that also appear in `text`."""
     o = _content(option)
     return len(o & _content(text)) / len(o) if o else 0.0
+
+
+def _stems(s: str) -> set[str]:
+    return {w[:5] for w in _content(s)}
+
+
+def supports(quote: str, question: str, answer: str) -> bool:
+    """The quote must share at least one content word (by 5-letter stem, so "mitochondria" meets "mitochondrion")
+    with the correct answer, or, for a short answer with no content words, with the question. Lenient on purpose:
+    it rejects a real sentence attached to an unrelated answer, not a fair paraphrase."""
+    a = _stems(answer)
+    return bool((a or _stems(question)) & _stems(quote))
 
 
 def hint_gives_away(hint: str, opts: list[str], ci: int) -> bool:
@@ -114,6 +133,8 @@ def check_question(raw, doc: Doc) -> tuple[Question | None, str]:
     if not found:
         return None, "source_quote not found in document"
     quote, loc = found
+    if not supports(quote, text, opts[ci]):
+        return None, "source_quote does not support the answer"
     return Question(text=text, options=opts, correct_index=ci, source_quote=quote, source_location=loc,
                     hints=hints), ""
 

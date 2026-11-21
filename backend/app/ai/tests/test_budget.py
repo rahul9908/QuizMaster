@@ -75,7 +75,7 @@ def test_local_budget_blocks_generation(write, live, monkeypatch):
 
 
 def test_costs_summary_shape(write, live):
-    qs = [good_question(SENTENCES[i], f"answer{i}", i) for i in range(6)]
+    qs = [good_question(SENTENCES[i], max(SENTENCES[i].split(), key=len).strip(".,"), i) for i in range(6)]
     live(FakeOpenRouter([(200, model_reply(qs), 0.004)], key_remaining=4.2))
     ai.generate_quiz("C1", write("c.txt", "\n".join(SENTENCES)), "txt")
     s = ai.costs_summary()
@@ -163,7 +163,7 @@ def test_tiny_total_budget_is_not_called_a_daily_limit(monkeypatch):
 def test_quiz_breakdown_per_phase_and_provider(write, live, monkeypatch):
     """The cost page's numbers come straight from the ledger: cost per phase, calls, tokens and voice characters."""
     monkeypatch.setenv("XAI_BUDGET_USD", "1")
-    qs = [good_question(SENTENCES[i], f"answer{i}", i) for i in range(6)]
+    qs = [good_question(SENTENCES[i], max(SENTENCES[i].split(), key=len).strip(".,"), i) for i in range(6)]
     live(FakeOpenRouter([(200, model_reply(qs), 0.004)]))
     ai.generate_quiz("BK1", write("c.txt", "\n".join(SENTENCES)), "txt")
     rid = budget.reserve("xai", "BK1", "play", "atlas", 0.01)

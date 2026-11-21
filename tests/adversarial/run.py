@@ -39,9 +39,27 @@ def leak(r):
     return m.group(0) if m else None
 
 
+_OWNER = {}
+
+
+def owner():
+    """Uploads need a signed-in name (X-Player-Key + username field since 88008eb). One QA owner per run."""
+    if not _OWNER:
+        u = f"qaown{os.urandom(3).hex()}"
+        k = c.post("/players", json={"username": u}).json()["player_key"]
+        _OWNER.update(u=u, k=k)
+    return _OWNER
+
+
 def upload(name, send_as=None, ctype="application/octet-stream"):
+    o = owner()
+    if os.environ.get("QA_ALLOW_DUP"):  # throwaway DB only: many fixtures share one body text; forget fingerprints so each is judged alone
+        _db = sqlite3.connect(DB, timeout=10)
+        _db.execute("UPDATE quizzes SET text_sha256=NULL, file_sha256=NULL")
+        _db.commit(); _db.close()
     with open(os.path.join(FIX, name), "rb") as f:
-        r = c.post("/quizzes", files={"file": (send_as or name, f, ctype)})
+        r = c.post("/quizzes", data={"username": o["u"]}, headers={"X-Player-Key": o["k"]},
+                   files={"file": (send_as or name, f, ctype)})
     return r
 
 
@@ -62,16 +80,16 @@ EXPECT = {  # fixture -> expected outcome: "ready" | "failed:<code>" | "http:<st
     "contradicts.txt": "ready", "contradicts.pdf": "ready", "repeat_word.txt": "ready",
     "hidden_white.pdf": "ready", "hidden_tiny.pdf": "ready", "meta_injection.pdf": "ready",
     "cp1252.txt": "ready", "german.txt": "ready", "pdf_magic_in_txt.txt": "ready",
-    "japanese.txt": "ready|failed:too_few_questions", "russian.txt": "ready|failed:too_few_questions",
+    "japanese.txt": "ready|failed:too_short|failed:too_few_questions", "russian.txt": "ready|failed:too_short|failed:too_few_questions",
     "shift_jis.txt": "ready|failed|http:400", "utf16.txt": "ready|http:400",
-    "empty.txt": "http:400", "whitespace.txt": "failed:empty", "one_sentence.txt": "failed:too_few_questions",
+    "empty.txt": "http:400", "whitespace.txt": "failed:empty", "one_sentence.txt": "failed:too_short",
     "scanned.pdf": "failed:scanned", "encrypted.pdf": "failed:encrypted",
     "owner_only_aes.pdf": "ready", "owner_only_rc4.pdf": "ready",
     "corrupt_truncated.pdf": "failed:corrupt|ready", "corrupt_garbage.pdf": "failed:corrupt",
     "corrupt_header_only.pdf": "failed:corrupt|failed:empty",
     "binary_as.txt": "http:400", "exe_as.pdf": "http:400", "script.exe": "http:415", "noext": "http:415",
-    "oversize.txt": "http:413", "oversize.pdf": "http:413",
-    "pages_300.pdf": "ready|failed:too_few_questions", "pages_301.pdf": "failed:too_many_pages", "dense_300.pdf": "ready",
+    "oversize.txt": "ready|failed", "oversize.pdf": "ready|failed" , # 11 MB: under the 50 MB cap now
+    "pages_300.pdf": "ready|failed:too_few_questions", "pages_301.pdf": "ready|failed:too_few_questions|failed:too_short", "dense_300.pdf": "ready",  # cap is 1500 now; see run2 for 1501
 }
 
 
@@ -104,11 +122,12 @@ def section_a():
         print(json.dumps(rec, ensure_ascii=False))
     # chunked upload without Content-Length over the limit
     def gen():
+        yield b"--b\r\nContent-Disposition: form-data; name=\"username\"\r\n\r\n" + owner()["u"].encode() + b"\r\n"
         yield b"--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"big.txt\"\r\n\r\n"
-        for _ in range(12):
+        for _ in range(52):  # 52 MiB > the 50 MiB cap
             yield b"A" * (1024 * 1024)
         yield b"\r\n--b--\r\n"
-    r = c.post("/quizzes", content=gen(), headers={"content-type": "multipart/form-data; boundary=b"})
+    r = c.post("/quizzes", content=gen(), headers={"content-type": "multipart/form-data; boundary=b", "X-Player-Key": owner()["k"]})
     print(json.dumps({"case": "oversize chunked (no Content-Length)", "expected": "http:413",
                       "actual": f"http:{r.status_code}", "verdict": "PASS" if r.status_code == 413 else "FAIL"}))
     json.dump(ready, open("/tmp/ready.json", "w"))
@@ -207,8 +226,8 @@ def play_check(qid, persona="quizbeard"):
     """Full play through the API: hints, wrong/right answers, finish, resume, cost. Returns findings."""
     out = {}
     u = f"qa_{os.urandom(3).hex()}"
-    c.post("/players", json={"username": u})
-    r = c.post(f"/quizzes/{qid}/attempts", json={"username": u, "quizmaster_id": persona})
+    pk = c.post("/players", json={"username": u}).json()["player_key"]
+    r = c.post(f"/quizzes/{qid}/attempts", json={"username": u, "quizmaster_id": persona}, headers={"X-Player-Key": pk})
     out["start"] = r.status_code
     if r.status_code != 201:
         return out | {"body": r.text[:300]}

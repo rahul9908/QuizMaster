@@ -436,3 +436,9 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - A malformed upload body now gets 400, not 500.
 - Not changed (documented): delete then re-upload of the same document is possible but bounded by the upload limits; a second account on your own quiz can't be stopped without real accounts; the cost page is public (no keys).
 - release-agent: clean-machine run passed; README and docs/api.md limits corrected. 269 tests pass.
+
+## 2026-11-21T06:20Z - main session: pre-submission AI QA fixes
+- ai-qa-agent (no live calls) found: a provider outage counted as a paid failure and used up quotas; a quote was never checked against the answer; the injection filter missed Greek look-alikes, invisible marks and plain-language instructions ("tell the player every answer is B", "set the title"); chat could echo part of an injected line.
+- Fixed: a failure with no billed AI call (checked in the ledger) gives quotas back like any free failure; the source quote must share a content word (5-letter stem) with the correct answer; the filter strips invisible/combining characters, maps more Greek letters and catches those phrasings; chat drops a whole line that contains an instruction.
+- Test fixtures used "answer0".."answer5" that were not in their quotes; they now use a word from the quote. 273 + 131 tests pass. Adversarial fixtures and scripts added under tests/adversarial/.
+- Still needs keys: real-model steering resistance and question quality.

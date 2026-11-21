@@ -129,9 +129,10 @@ def test_retry_budget_exhausted(client, fake_ai):
 
 def test_retry_counts_against_upload_rate(make_client, fake_ai):
     c = make_client(UPLOAD_RATE_LIMIT="2/hour")
-    qid, h = failed_quiz(c, fake_ai)  # upload 1 of 2 (the AI was called, so it counts)
-    assert c.post(f"/api/quizzes/{qid}/retry", headers=h).status_code == 202  # 2 of 2
+    qid, h = failed_quiz(c, fake_ai)  # provider down, nothing billed: does not count
+    assert c.post(f"/api/quizzes/{qid}/retry", headers=h).status_code == 202  # 1 of 2
     wait_quiz(c, qid)
+    assert upload_txt(c).status_code == 202  # 2 of 2
     r = upload_txt(c)
     assert r.status_code == 429 and err(r)["details"]["limit"] == "uploads"
 
@@ -146,9 +147,28 @@ def test_failed_quiz_does_not_use_the_upload_quota(make_client, fake_ai):
 
 
 
-def test_paid_failure_still_uses_the_upload_quota(make_client, fake_ai):
+def test_paid_failure_still_uses_the_upload_quota(make_client, fake_ai, tmp_path):
+    import sqlite3
     import time
     c = make_client(UPLOAD_RATE_LIMIT="1/hour")
-    failed_quiz(c, fake_ai, "too_few_questions")              # the AI was called: it cost money
-    time.sleep(0.1)
+
+    def billed(quiz_id, *a, **k):                             # the AI was called and billed, then failed
+        db = sqlite3.connect(tmp_path / "test.db")
+        db.execute("CREATE TABLE IF NOT EXISTS ai_calls (quiz_id TEXT, cost_usd REAL)")
+        db.execute("INSERT INTO ai_calls (quiz_id, cost_usd) VALUES (?, 0.002)", (quiz_id,))
+        db.commit()
+        db.close()
+        raise QuizGenerationError("too_few_questions", "nope")
+
+    fake_ai.generate_quiz = billed
+    assert upload_txt(c).status_code == 202
+    time.sleep(0.3)
     assert upload_txt(c).status_code == 429
+
+
+def test_provider_outage_does_not_use_the_upload_quota(make_client, fake_ai):
+    import time
+    c = make_client(UPLOAD_RATE_LIMIT="1/hour")
+    failed_quiz(c, fake_ai, "ai_unavailable")                 # every call failed, nothing billed
+    time.sleep(0.1)
+    assert upload_txt(c).status_code == 202

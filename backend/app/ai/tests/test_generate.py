@@ -297,7 +297,7 @@ def test_fixed_lines_mode_asks_for_no_persona_lines(write, live, monkeypatch):
     """Default cost-saving mode: the model writes only title + questions; the lines are the handwritten pool."""
     from app.ai.persona import STUB_LINES
     monkeypatch.setenv("PERSONA_LINES", "fixed")
-    qs = [good_question(SENTENCES[i], f"answer{i}", i) for i in range(6)]
+    qs = [good_question(SENTENCES[i], max(SENTENCES[i].split(), key=len).strip(".,"), i) for i in range(6)]
     fake = live(FakeOpenRouter([(200, model_reply(qs), 0.001)]))
     quiz = ai.generate_quiz("F1", write("c.txt", " ".join(SENTENCES)), "txt")
     req = fake.chat_requests[0]

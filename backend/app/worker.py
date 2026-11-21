@@ -47,6 +47,14 @@ def text_fingerprint(text: str) -> str:
     return hashlib.sha256(" ".join(re.findall(r"\w+", text.lower())).encode()).hexdigest()  # words only
 
 
+def _spent(conn, quiz_id: str) -> float:
+    """What the ledger says this quiz's AI calls have cost so far ($0 if the ledger isn't there yet)."""
+    try:
+        return conn.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM ai_calls WHERE quiz_id=?", (quiz_id,)).fetchone()[0]
+    except sqlite3.OperationalError:
+        return 0.0
+
+
 class Generator:
     def __init__(self, db_path: str, max_concurrent: int, queue_max: int, per_ip: int = 2, on_free_failure=None):
         self.db_path = db_path
@@ -98,6 +106,7 @@ class Generator:
     def _generate(self, quiz_id: str, path: str, source_type: str, regen: bool = False, ip: str | None = None) -> None:
         conn = db.connect(self.db_path)
         original = None
+        spent_before = _spent(conn, quiz_id)
         try:
             try:
                 if ai is None:
@@ -127,7 +136,8 @@ class Generator:
                     with contextlib.suppress(OSError):
                         os.remove(path)
                 if self.on_free_failure:
-                    self.on_free_failure(ip, code in FREE_FAILURES)
+                    # free = failed before the AI, or every AI call failed without billing (provider down)
+                    self.on_free_failure(ip, code in FREE_FAILURES or _spent(conn, quiz_id) <= spent_before)
                 log.warning("quiz %s %s failed: %s (%s)", quiz_id, "regeneration" if regen else "generation",
                             code, type(e).__name__)
             with db.tx(conn):
