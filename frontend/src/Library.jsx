@@ -314,7 +314,7 @@ function Upload({ user, onUploaded, health, onShow, onEdit }) {
         <input id="file" type="file" ref={input} aria-label="PDF or TXT file" accept=".pdf,.txt,application/pdf,text/plain" onChange={(e) => choose(e.target.files[0])} />
       </label>
       {bad && <p className="error" role="alert">{bad}</p>}
-      <p>
+      <p className="upload-go">
         <Btn type="submit" variant="primary" icon="upload" disabled={busy || !file} title={!file ? 'Choose a file first' : undefined}>{busy ? 'Uploading...' : 'Upload'}</Btn>
       </p>
       {busy && <Working text="Uploading…" />}

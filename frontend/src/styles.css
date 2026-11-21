@@ -242,6 +242,7 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
 .drop input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; margin: 0; }
 .drop:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 .upload h2 { margin-bottom: var(--s3); }
+.upload-go { text-align: center; }
 
 /* tooltip, menu, toast, skeleton */
 .tip { position: relative; display: inline-flex; font-size: var(--t2); font-weight: 400; letter-spacing: 0; }
