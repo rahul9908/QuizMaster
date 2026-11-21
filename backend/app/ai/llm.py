@@ -29,6 +29,42 @@ def model() -> str:
     return os.environ.get("OPENROUTER_MODEL", "").strip() or DEFAULT_MODEL
 
 
+def fallback_model() -> str:
+    """Free (or other) model tried once when the primary can't be used. Empty = no fallback."""
+    return os.environ.get("OPENROUTER_FALLBACK_MODEL", "").strip()
+
+
+_zero: dict = {}  # model id -> (listed at $0, fetched at)
+
+
+def is_free(m: str, fetch: bool = True) -> bool:
+    """True only when a call to `m` can cost exactly $0: id ends with ':free', or OpenRouter's model list
+    prices prompt, completion and request at 0. Unknown = not free (it then obeys the budget)."""
+    if m.endswith(":free"):
+        return True
+    with _lock:
+        hit = _zero.get(m)
+    if hit and time.time() - hit[1] < 3600:
+        return hit[0]
+    if not fetch:
+        return False
+    try:
+        with _client() as c:
+            r = c.get("/models", timeout=15)
+        r.raise_for_status()
+        for item in r.json().get("data", []):
+            if item.get("id") == m:
+                p = item.get("pricing") or {}
+                z = all(p.get(k) is not None and float(p[k]) == 0 for k in ("prompt", "completion")) \
+                    and float(p.get("request") or 0) == 0
+                with _lock:
+                    _zero[m] = (z, time.time())
+                return z
+    except Exception:
+        pass
+    return False
+
+
 def _client(limit: float | None = None) -> httpx.Client:
     t = float(os.environ.get("OPENROUTER_TIMEOUT_S", "60"))
     if limit is not None:
@@ -40,10 +76,10 @@ def _auth() -> dict:
     return {"Authorization": f"Bearer {api_key()}"}
 
 
-def pricing(fetch: bool = True) -> tuple[float, float, float]:
-    """(usd per input token, usd per output token, usd per request) for the configured model.
+def pricing(fetch: bool = True, m: str | None = None) -> tuple[float, float, float]:
+    """(usd per input token, usd per output token, usd per request) for the configured model (or `m`).
     From OpenRouter /models (cached 1h), else config fallback."""
-    m = model()
+    m = m or model()
     with _lock:
         hit = _price_cache.get(m)
     if hit and time.time() - hit[1] < 3600:
@@ -68,8 +104,8 @@ def pricing(fetch: bool = True) -> tuple[float, float, float]:
     return (pin, pout, 0.0)
 
 
-def worst_case(prompt_chars: int, max_tokens: int, fetch: bool = True) -> float:
-    pin, pout, preq = pricing(fetch)
+def worst_case(prompt_chars: int, max_tokens: int, fetch: bool = True, m: str | None = None) -> float:
+    pin, pout, preq = pricing(fetch, m)
     est_in = prompt_chars // 3 + 300  # conservative: real tokenizers average ~4 chars/token
     return est_in * pin + max_tokens * pout + preq
 
@@ -95,13 +131,13 @@ def maybe_refresh_key_limit() -> None:
         refresh_key_limit()
 
 
-def _actual_cost(usage: dict, worst: float) -> tuple[float, str]:
+def _actual_cost(usage: dict, worst: float, m: str | None = None) -> tuple[float, str]:
     """Provider-reported cost; else tokens x pricing; else the reserved worst case."""
     if usage.get("cost") is not None:
         return float(usage["cost"]), "provider"
     tin, tout = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
     if tin or tout:
-        pin, pout, preq = pricing(fetch=False)
+        pin, pout, preq = pricing(fetch=False, m=m)
         return tin * pin + tout * pout + preq, "token_estimate"
     return worst, "reserved_estimate"
 
@@ -121,18 +157,39 @@ def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int,
     `deadline` is a time.monotonic() value; no attempt starts or runs past it. `tries` = most HTTP attempts.
     `play_share`: cap on today's openrouter 'play' spend as a share of the budget (checked with the reservation).
     `plain_key`: if the model answers in plain text instead of JSON, return {plain_key: text}.
+    If the primary model can't be used (budget, provider down, model unavailable) and OPENROUTER_FALLBACK_MODEL
+    is set, that model is tried ONCE with the remaining deadline; if it fails too, the original error is raised.
     Raises BudgetExhausted or QuizGenerationError('ai_unavailable')."""
-    m = model()
+    args = (quiz_id, messages, schema, max_tokens, phase, deadline, tries, play_share, plain_key)
+    try:
+        return _chat_json(model(), *args)
+    except QuizGenerationError as first:
+        fb = fallback_model()
+        if not fb or fb == model() or getattr(first, "no_fallback", False):
+            raise
+        log.warning("openrouter: %s failed (%s); trying fallback model %s", model(), first.failure_code, fb)
+        try:
+            return _chat_json(fb, *args, fallback=True)
+        except QuizGenerationError as second:
+            log.warning("openrouter fallback %s failed too: %s", fb, second.failure_code)
+            raise first from second
+
+
+def _chat_json(m: str, quiz_id, messages, schema, max_tokens, phase, deadline, tries, play_share, plain_key,
+               fallback: bool = False):
+    # The fallback skips the budget only when it can cost exactly $0; otherwise it obeys the guard like any call.
+    free = fallback and is_free(m)
     body = {
         "model": m,
         "messages": messages,
         "max_tokens": max_tokens,
         "response_format": {"type": "json_schema", "json_schema": {"name": "quiz", "strict": True, "schema": schema}},
-        "provider": {"require_parameters": True},
+        # a fallback model may not support structured output: let OpenRouter drop what it can't honour
+        "provider": {"require_parameters": not fallback},
         "reasoning": _reasoning(),
     }
     maybe_refresh_key_limit()
-    worst = worst_case(sum(len(x["content"]) for x in messages), max_tokens)
+    worst = 0.0 if free else worst_case(sum(len(x["content"]) for x in messages), max_tokens, m=m)
     backoff = float(os.environ.get("AI_RETRY_BACKOFF_S", "1.0"))
     for attempt in range(max(1, tries)):
         if attempt:
@@ -140,7 +197,7 @@ def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int,
         left = None if deadline is None else deadline - time.monotonic()
         if left is not None and left < 2:
             raise QuizGenerationError("ai_unavailable", "The AI provider took too long. Try again later.")
-        rid = budget.reserve("openrouter", quiz_id, phase, m, worst, play_share)
+        rid = budget.reserve("openrouter", quiz_id, phase, m, worst, play_share, free=free)
         settled = False
         try:
             try:
@@ -176,7 +233,7 @@ def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int,
             # A 4xx (incl. 429) without usage was refused before running: book 0. Anything else
             # without a reported cost may have been billed.
             if usage or r.status_code == 200 or r.status_code >= 500:
-                cost, src = _actual_cost(usage, worst)
+                cost, src = (0.0, "free_model") if free else _actual_cost(usage, worst, m)
             else:
                 cost, src = 0.0, "none"
             budget.settle(rid, tokens_in=int(usage.get("prompt_tokens") or 0),
@@ -190,7 +247,10 @@ def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int,
             if r.status_code == 429 or r.status_code >= 500:
                 continue
             if r.status_code != 200:
-                raise QuizGenerationError("ai_unavailable", "The AI provider rejected the request.")
+                err = QuizGenerationError("ai_unavailable", "The AI provider rejected the request.")
+                # only "this model isn't available" (404, or 400 naming the model) is worth a fallback
+                err.no_fallback = not (r.status_code == 404 or (r.status_code == 400 and "model" in r.text.lower()))
+                raise err
             choices = data.get("choices") or []
             if not choices:
                 continue  # 200 with an error body = upstream failure; treat like 5xx

@@ -144,14 +144,17 @@ def scope(provider: str, amount: float = 0.0) -> str:
 
 
 def reserve(provider: str, quiz_id: str | None, phase: str, model: str, amount: float,
-            play_share: float | None = None) -> int:
+            play_share: float | None = None, free: bool = False) -> int:
     """Atomically hold `amount` (worst case) or raise BudgetExhausted. `play_share` also caps today's
-    'play' spend (ledger rows + open play reservations) at that share of the provider's budget."""
+    'play' spend (ledger rows + open play reservations) at that share of the provider's budget.
+    `free`: the caller has proven the call's worst case is exactly $0 (free model); it skips both guards."""
     c = _conn()
     try:
         c.execute("BEGIN IMMEDIATE")
         st = _state(c, provider)
-        if round(amount + safety_margin(), 9) > st["remaining"]:
+        if free and amount == 0:
+            play_share = None
+        elif round(amount + safety_margin(), 9) > st["remaining"]:
             c.execute("ROLLBACK")
             raise BudgetExhausted(provider)
         if play_share is not None:

@@ -83,13 +83,8 @@ There are three quizmasters: **The Archivist** (a theatrical librarian), **Capta
 - **Generation is decoupled from gameplay.** Questions and hints are precomputed at upload, so a quiz in progress, its score and the leaderboard never depend on the provider being up.
 - **Atomic, all-or-nothing writes.** A failed generation leaves no half-saved quiz, releases its budget reservation, and surfaces as retryable ("Not ready" plus Retry). On restart, unfinished jobs are marked interrupted.
 - **Bounded retries** with exponential backoff and an overall deadline. A failed regeneration keeps the current version live.
+- **Model failover.** If the paid model is down, rate-limited, out of budget or out of credit, or the model id doesn't exist, each request is retried once on a free fallback model (`OPENROUTER_FALLBACK_MODEL`). That covers quiz generation, regeneration and chat, within the remaining deadline. A fallback may run past the budget only if it provably costs $0 (a `:free` id, or listed at $0). A paid fallback obeys the cap like any other call. A bad key never fails over, since it would fail anyway. Free-model calls show in the ledger as $0 rows.
 - **Fallback paths everywhere:** chat answers from retrieved passages (SQLite FTS5), and voice switches to browser TTS.
-
-**Infrastructure and platform hardening**
-- **Least-privilege containers.** They run as non-root, with all Linux capabilities dropped and `no-new-privileges`. Resource limits: backend 1.5 GB, 1 CPU, 256 PIDs; frontend 128 MB, 0.5 CPU. Logs rotate and health checks run.
-- **Security headers:** a strict Content-Security-Policy plus the usual hardening headers. Uploaded files get server-generated names, so there's no path traversal.
-- **Production-grade error UX.** Every error maps to friendly copy with no error codes or HTTP numbers, and a transient upstream blip shows a quiet "Refreshing…".
-- **Accessibility:** WCAG AA contrast, 44 px touch targets on phones, labelled icon buttons, ✓/✕ next to colour cues, and focus management when the screen changes.
 
 ## How I Built It
 
@@ -174,6 +169,7 @@ XAI_API_KEY=...              # real voices (otherwise the browser's voice)
 OPENROUTER_BUDGET_USD=1.5    # spending caps: the app stops just before these
 XAI_BUDGET_USD=1.5           # 0 = never use xAI
 OPENROUTER_MODEL=            # empty = anthropic/claude-haiku-5.5
+OPENROUTER_FALLBACK_MODEL=nvidia/nemotron-3.5-super-vl:free   # used once if the paid model can't be
 AI_REASONING=off             # off = fast; low/medium/high for models that need to think
 PORT=8080                    # change it if 8080 is taken
 ```

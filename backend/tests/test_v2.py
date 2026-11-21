@@ -307,7 +307,7 @@ def test_question_regenerate_and_concurrent_with_patch(client, fake_ai):
     def slow(quiz_id, path, st, avoid, filename=None, **k):
         seen["avoid"] = avoid
         entered.set()
-        gate.wait(5)
+        gate.wait(15)
         return real(quiz_id, path, st, avoid, filename=filename)
 
     fake_ai.regenerate_question = slow
@@ -315,14 +315,14 @@ def test_question_regenerate_and_concurrent_with_patch(client, fake_ai):
     t = threading.Thread(target=lambda: box.update(r=client.post(
         f"/api/quizzes/{qid}/questions/{q['id']}/regenerate", headers=owner(client))))
     t.start()
-    assert entered.wait(5)
+    assert entered.wait(15)  # generous: a loaded CI box can be slow to start the thread
     r = patch(client, qid, q["id"], {"text": "mid-flight?"})          # edit while regeneration runs
     assert r.status_code == 409 and r.json()["error"]["code"] == "QUIZ_BUSY"
     r = client.post(f"/api/quizzes/{qid}/regenerate", headers=owner(client))  # whole regen while one runs
     assert r.status_code == 409 and r.json()["error"]["code"] == "QUIZ_BUSY"
     assert not client.get(f"/api/quizzes/{qid}").json()["regenerating"]  # failed claim rolled back
     gate.set()
-    t.join(5)
+    t.join(15)
     new = box["r"].json()
     assert box["r"].status_code == 200 and new["id"] != q["id"] and new["number"] == 3
     assert q["text"] in seen["avoid"] and q["source_quote"] in seen["avoid"]  # texts and quotes

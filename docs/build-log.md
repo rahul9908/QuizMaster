@@ -477,3 +477,16 @@ Milestones for setup, decisions, and submission. Times in UTC.
 ## 2026-11-21T07:45Z - main session: faster quiz generation
 - Measured from the ledger: each quiz made 7.5k-12k output tokens, most of it the model's hidden "thinking"; one call hit the 12k cap and failed. AI_REASONING=off (default) asks OpenRouter to switch thinking off; a model that refuses gets one re-ask with low effort. Each call's time is now logged.
 - Live check on the free model, same 12k-character document: 8 s and 1,114 output tokens (before: 8-12k tokens). 5 of 8 questions passed validation, the minimum; watch quality with the paid model. 281 tests pass.
+
+## 2026-11-21T09:10Z - ai-agent: free fallback model
+- `OPENROUTER_FALLBACK_MODEL` (empty = off). Done once, inside `llm.chat_json`, so quiz generation, whole/one-question regeneration and chat all get it (hints come with the quiz call). Falls back when the primary ends in BudgetExhausted (total, daily or 402), ai_unavailable after its own retries or deadline, or a 404 / 400-naming-the-model rejection. Other 4xx (bad key, bad request) do not: the free model would fail the same way. One fallback attempt (same `tries`), remaining deadline, never loops; if it fails, the ORIGINAL error is raised.
+- Budget: the fallback skips the guard only when its worst case is exactly $0 (id ends `:free`, or /models lists prompt, completion and request at 0); it reserves 0 and settles as a $0 ledger row under its own model name (cost_source `free_model`). A non-free fallback reserves its own worst case and obeys the guard, so no paid call passes after the budget is reached. `generation_available()` stays true when a free fallback exists (otherwise uploads were refused before the fallback could run).
+- Fallback sends `require_parameters: false` (free models often lack structured output; with it true OpenRouter would 404 them). Reasoning setting unchanged.
+- xAI voice: unchanged and re-read. `tts.available()` is false when the budget can't cover a line and `speak` raises VoiceUnavailable on any failure, which the API turns into the browser voice; existing test_tts covers it.
+- Mistake caught while reading: the upload gate (`generation_available`) would have blocked every new quiz at budget exhaustion, so the fallback would never have been reached from the API; fixed and tested.
+
+## 2026-11-21T09:10Z - main session: free-model fallback finished
+- ai-agent built OPENROUTER_FALLBACK_MODEL and stopped at its usage limit with one failing test; the test was checking the previous quiz's ledger rows, not a code bug. Fixed the test.
+- Live check ($0): with the main model set to a non-existent id, the call failed (HTTP 400, $0), the free model took over and produced a 5-question quiz in 20 s, ledger rows show $0 / free_model.
+- The flaky regeneration test used 5 s thread waits; widened to 15 s for loaded machines. 293 tests pass.
+- README: fallback added under "Resilience and fault tolerance"; "Infrastructure and platform hardening" removed (user).

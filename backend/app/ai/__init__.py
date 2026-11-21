@@ -29,7 +29,9 @@ def init(db_path: str) -> None:
 
 def generation_available() -> bool:
     """False when the budget guard would refuse a new quiz. Never blocks on the network."""
-    return ai_mode() == "stub" or budget.can_afford("openrouter", quiz_worst_case(fetch=False))
+    fb = llm.fallback_model()  # a free fallback model still works when the paid budget is gone
+    return (ai_mode() == "stub" or budget.can_afford("openrouter", quiz_worst_case(fetch=False))
+            or bool(fb and llm.is_free(fb, fetch=False)))
 
 
 def quiz_cost(quiz_id: str) -> dict:
