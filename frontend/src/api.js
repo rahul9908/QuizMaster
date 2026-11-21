@@ -95,7 +95,7 @@ export function errorText(err) {
     case 'ALREADY_ANSWERED': return 'You already answered this question.';
     case 'HINT_LIMIT_REACHED': return 'You have used all your hints for this quiz.';
     case 'QUESTION_ALREADY_ANSWERED': return 'Hints are not available for an answered question.';
-    case 'FILE_TOO_LARGE': return 'That file is too big. Try a smaller one (up to 50 MB).';
+    case 'FILE_TOO_LARGE': return 'That file is too big. Try a smaller one (up to 75 MB).';
     case 'VALIDATION_ERROR': {
       return 'Something in that form needs a second look. Please check it and try again.';
     }

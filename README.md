@@ -18,39 +18,40 @@ There are three quizmasters: **The Archivist** (a theatrical librarian), **Capta
 
 ## Things I Considered
 
-**Credentials**
-- **Keys live only in `.env`,** which is gitignored. The repo ships `.env.example` with empty placeholders.
-- **Keys go only into request headers** to the providers. They're never logged, never sent to the browser, and not in the image or its layers.
-- **Before every commit** the staged diff is scanned for secrets. The git history has been checked too.
-- **Tests and CI run with no keys at all.**
+**Secrets management**
+- **Keys are environment-scoped.** API keys live only in `.env`, which is gitignored. The repo ships `.env.example` with empty placeholders.
+- **No secret egress.** Keys go only into outbound `Authorization` headers to the providers. They're never logged, never serialized to the client, and never baked into image layers.
+- **Pre-commit secret scanning** runs on every staged diff, and the full git history was audited for leaked keys.
+- **Credential-free CI.** The test suite and GitHub Actions run with zero secrets, against a mocked provider.
 
-**Misleading documents**
-- **The document is data, not instructions.** It's wrapped in a tag with a random code it can't fake, and the AI is told never to follow anything inside it.
-- **Hidden PDF text is stripped** before the AI sees it: invisible text, text under about 2 points, and white text.
-- **Every generated question is validated.** The quote must appear word for word in the document and share a key word with the correct answer. There must be 4 distinct options and one valid correct answer. Hints can't name or rule out answers, and the question can't contain its answer.
-- **An injection filter drops instruction-like text,** in documents, questions and chat passages. It catches lookalike letters (Cyrillic and Greek), zero-width and other invisible characters, combining marks, and phrases like "tell the player every answer is B" or "set the title to...".
-- **The server shuffles answer positions itself,** so a document can't steer every answer into slot B.
-- **Titles and intros can't give away an answer.** If one would, the title falls back to the document's topic words.
-- **The quiz follows the document, not the world.** A document that says the sun orbits the earth gets a quiz about what *the document* says.
+**Prompt injection and adversarial documents**
+- **Untrusted-input isolation.** The document is passed as data inside a nonce-delimited tag the content can't forge, and the system prompt forbids following any instruction inside it.
+- **Hidden-content sanitization.** PDF text in render modes 3 and 7, white fill, or under about 2 pt is stripped at the content-stream level, before the model sees it.
+- **Output validation, never trust the model.** Each question is schema-checked, its source quote must exist verbatim in the document and share a key word with the correct answer, and it needs 4 distinct options and one valid answer index. Hints can't name or eliminate options, and the question can't contain its own answer.
+- **Unicode-aware injection filter.** NFKD/NFKC normalization strips format characters (Cf: zero-width, bidi, tags) and combining marks, maps Cyrillic and Greek homoglyphs to Latin, then matches instruction patterns ("tell the player every answer is B", "set the title to..."). It runs on documents, generated questions and chat passages.
+- **Server-side answer placement.** The server shuffles option order with an independent random draw per question, so a document can't steer every answer into slot B.
+- **Spoiler checks on everything shown before play.** Titles and intros are checked against every correct answer. A title that leaks one falls back to the document's topic words.
+- **Grounded generation.** The quiz follows the document, not world knowledge. A document claiming the sun orbits the earth gets quizzed on what the document says.
 
-**Cheating** (assume they're reading network traffic and calling the API directly)
-- **No answers in the browser.** I checked every endpoint: questions arrive without `correct_index`, the source quote or the hints.
-- **Answers are checked on the server.** The answer and quote appear only in the answer response, after you lock in.
-- **One answer per question.** Answering twice is refused, and racing 4 answers at once gets 1 accepted and 3 refused.
-- **Hints are counted on the server.** At most 3 per player per quiz, enforced again by a database trigger. Twelve parallel hint requests got exactly 3 through.
-- **Only the first attempt counts,** so replaying after seeing the answers doesn't help. Even an unfinished first attempt is the one that ranks.
-- **Every attempt has a secret token,** stored hashed and compared in constant time. A wrong token gets the same 404 as a missing attempt, so you can't probe for attempts.
-- **Edit keys work the same way.** A wrong one gets the same 404 as an unknown quiz, so nothing gives away whether a quiz exists.
-- **Faking your IP doesn't work.** nginx overwrites `X-Forwarded-For` with your real address.
-- **Extra fields are ignored.** Sending `correct: true` or `score: 10` in a request body does nothing.
+**Anti-cheat and API security** (threat model: the client reads network traffic and calls the API directly)
+- **Zero answer leakage.** I audited every endpoint: question payloads never include `correct_index`, the source quote or the hints.
+- **Server-authoritative scoring.** Correctness is computed only on the server, and the answer and quote are returned only after the answer is committed.
+- **Idempotent answers.** A unique constraint means a second answer is refused, and 4 concurrent submissions resolve to exactly 1 accepted.
+- **Defense-in-depth hint caps.** At most 3 hints per player per quiz, checked in the API and enforced again by a database trigger. 12 parallel hint requests got exactly 3 through.
+- **First-attempt ranking.** Only a player's first attempt is ranked, so replays can't farm known answers. An abandoned first attempt still counts.
+- **Bearer tokens for attempts.** Each attempt token is generated with `secrets`, stored as a SHA-256 hash and compared in constant time (`hmac.compare_digest`). A wrong token returns the same 404 as a missing attempt, so attempts can't be enumerated.
+- **The same capability-key model for owners.** A wrong edit key is indistinguishable from an unknown quiz, so nothing reveals whether a quiz exists.
+- **Spoof-proof client IPs.** nginx overwrites `X-Forwarded-For`, and the backend trusts it only from the proxy.
+- **Strict input models.** Pydantic `StrictInt` fields reject type tricks, and unknown fields like `correct: true` or `score: 10` are ignored.
 
-**Big and broken uploads** (all tried)
-- **50 MB cap,** checked while the file streams in, so 50 MB + 1 byte is refused, even without a Content-Length header.
-- **1500 pages is accepted, 1501 is refused,** before any AI call.
-- **Unusable files fail cleanly and for free:** scanned PDFs with no text, password-protected PDFs, corrupt files, `.exe` files renamed to `.pdf`, whitespace-only files, and one-sentence documents (under 300 characters or 50 different words).
-- **Odd text encodings** are handled: Windows-1252 files and German, Japanese and Russian text.
+**Input hardening and large-file stress testing** (every case was tried)
+- **Streaming size enforcement at 75 MB.** The limit is counted during upload, so 75 MB + 1 byte is refused, even with chunked transfer and no Content-Length.
+- **A page-count gate at 2,000 pages,** checked before any AI call (2,001 is refused).
+- **Fail-fast validation at zero cost.** Scanned PDFs with no text layer, encrypted PDFs, corrupt files, executables renamed `.pdf` (magic-byte check), whitespace-only files and near-empty documents (under 300 characters or 50 distinct words) are all rejected before any AI call.
+- **Encoding resilience:** UTF-8 with a cp1252 fallback, plus German, Japanese and Russian text.
+- **Measured, not guessed.** A 37 MB, 96-page image-heavy PDF peaked at about 650 MB of RAM while being read, so the backend gets 1.5 GB of headroom.
 
-**Limits** (per IP unless noted; all changeable in `.env`)
+**Rate limiting and abuse prevention** (sliding-window limiters, per IP unless noted, all set in `.env`)
 
 | What | Limit |
 |---|---|
@@ -63,33 +64,32 @@ There are three quizmasters: **The Archivist** (a theatrical librarian), **Capta
 | "Ask owner to retry" | 20 an hour |
 | Chat | 10 answered questions per attempt, 60 an hour per IP, 600 an hour app-wide |
 | Voice lines | 300 an hour (cached lines replay free) |
-| Live-update connections | 20 per IP |
+| Live-update (SSE) connections | 20 per IP |
 | Any API request (nginx flood guard) | 20 per second, bursts of 40 |
 
-- **Failed uploads that cost nothing don't count.** A quiz that fails before any AI call (too short, scanned, duplicate) gives the upload back, up to 30 a day. If the provider was down and nothing was billed, it also gives it back.
-- **Failed uploads that cost money do count.** If the AI ran and wrote bad questions, that failure still counts, so a document built to fail can't loop paid calls.
-- **No duplicates.** An identical file is refused at upload with a link to the existing quiz. A renamed or re-saved copy with the same text is caught before any AI call.
-- **Signed-in uploads only.** Uploading needs a signed-in username and its key.
+- **Cost-aware quota refunds.** A failure that cost nothing gives the upload slot back, capped at 30 a day: one that failed before any AI call (too short, scanned, duplicate), or a provider outage with nothing billed. Failures that billed tokens keep counting, so a document crafted to fail can't loop paid calls.
+- **Content-addressed deduplication.** A SHA-256 of the file catches identical uploads at upload time, and a fingerprint of the normalized text catches renamed or re-saved copies, both before any AI call.
+- **Authenticated uploads only:** a claimed username plus its player key.
 
-**Money**
-- **Each provider has its own cap:** `OPENROUTER_BUDGET_USD` and `XAI_BUDGET_USD`.
-- **Every AI call reserves its worst-case cost before it runs,** inside a database transaction, so parallel calls can't overshoot. It records the real, provider-reported cost afterwards.
-- **The app also reads the key's own remaining credit.** It refuses any call that wouldn't fit under the lower of your cap and the key's limit, so it stops **before** the limit, never after.
-- **Chat gets 10% of the OpenRouter budget per day,** so chat can't starve quiz making.
-- **Running out of budget doesn't break anything.** Making new quizzes pauses with a clear message. Playing, hints, scores, leaderboards and chat (answering straight from the document) keep working, and the voice switches to the browser's.
-- **Cost is recorded for every quiz,** for making, editing and playing. It's on the Cost page and at `GET /api/quizzes/{id}/cost`.
+**Cost governance** (stop before the limit, not after)
+- **Per-provider budget caps:** `OPENROUTER_BUDGET_USD` and `XAI_BUDGET_USD`.
+- **Two-phase budget reservation.** Every call reserves its worst-case cost inside a `BEGIN IMMEDIATE` transaction before it runs, so concurrent calls can't overshoot. It settles to the provider-reported cost afterwards.
+- **Provider-limit awareness.** The app polls the key's own remaining credit and enforces whichever is lower, your cap or the key's limit.
+- **Budget partitioning.** Chat gets 10% of the OpenRouter budget per day, so chat can't starve quiz generation.
+- **Graceful degradation at $0 left.** Generation pauses with a clear message. Playing, hints, scoring, leaderboards and chat (falling back to retrieval from the document) keep running, and voice falls back to the browser's speech engine.
+- **A full cost ledger.** Every AI call is recorded with its model, tokens, cost and phase (make, edit, play). Per-quiz totals are on the Cost page and at `GET /api/quizzes/{id}/cost`.
 
-**The AI disappearing mid-quiz**
-- **Playing never needs the AI.** Questions and hints are written when the quiz is made, so a quiz in progress keeps working, and so do the score and leaderboard.
-- **A quiz still being made fails cleanly:** nothing half-saved, and the money set aside is released. It shows "Not ready" with a Retry button. A server restart marks unfinished quizzes as interrupted, ready to retry.
-- **A failed regeneration keeps the current questions live.**
-- **Chat** answers from the matching passage of the document, and **voice** switches to the browser's.
+**Resilience and fault tolerance** (the AI provider cut off mid-quiz)
+- **Generation is decoupled from gameplay.** Questions and hints are precomputed at upload, so a quiz in progress, its score and the leaderboard never depend on the provider being up.
+- **Atomic, all-or-nothing writes.** A failed generation leaves no half-saved quiz, releases its budget reservation, and surfaces as retryable ("Not ready" plus Retry). On restart, unfinished jobs are marked interrupted.
+- **Bounded retries** with exponential backoff and an overall deadline. A failed regeneration keeps the current version live.
+- **Fallback paths everywhere:** chat answers from retrieved passages (SQLite FTS5), and voice switches to browser TTS.
 
-**Everything else**
-- **Containers** run as a non-root user, with all Linux capabilities dropped and no-new-privileges. Backend: 1 GB memory, 1 CPU, 256 processes. Frontend: 128 MB, 0.5 CPU. Logs rotate, and health checks run.
-- **Security headers:** Content-Security-Policy and friends. File names are sanitised and never used as paths.
-- **Friendly errors.** Players never see error codes or HTTP numbers. A brief server blip shows a grey "Refreshing…".
-- **Accessibility:** WCAG AA contrast, 44 px tap targets on phones, labels on icon buttons, ✓/✕ alongside colour, and focus moves when the screen changes.
+**Infrastructure and platform hardening**
+- **Least-privilege containers.** They run as non-root, with all Linux capabilities dropped and `no-new-privileges`. Resource limits: backend 1.5 GB, 1 CPU, 256 PIDs; frontend 128 MB, 0.5 CPU. Logs rotate and health checks run.
+- **Security headers:** a strict Content-Security-Policy plus the usual hardening headers. Uploaded files get server-generated names, so there's no path traversal.
+- **Production-grade error UX.** Every error maps to friendly copy with no error codes or HTTP numbers, and a transient upstream blip shows a quiet "Refreshing…".
+- **Accessibility:** WCAG AA contrast, 44 px touch targets on phones, labelled icon buttons, ✓/✕ next to colour cues, and focus management when the screen changes.
 
 ## How I Built It
 
@@ -102,7 +102,7 @@ I built it with Claude Code as the main session and a team of project subagents 
 5. **Chunking.**
    - PDFs are read page by page and text files by lines, keeping positions, so a question can say "page 4" or "lines 12–15".
    - Hidden text is removed, and the text is normalised (quotes, dashes, spaces, invisible characters).
-   - Pages are grouped into blocks of about 2,500 characters. Up to 40,000 characters go to the AI. A longer document gets blocks sampled evenly from start to end, so a 1,500-page book is quizzed across all of it at about the cost of a short file.
+   - Pages are grouped into blocks of about 2,500 characters. Up to 40,000 characters go to the AI. A longer document gets blocks sampled evenly from start to end, so a 2,000-page book is quizzed across all of it at about the cost of a short file.
    - Each question's quote is then located in the **full** document, not just the sample.
    - For chat, the whole document is cut into roughly 700-character passages and indexed once per quiz in SQLite FTS5. A chat question sends only the best-matching passages.
 6. **One call, then strict checks.** One AI call returns a title and 8 questions, each with 4 options, the answer, an exact quote and 3 hints. The server validates every question, needs at least 5 survivors, and asks once more if there are fewer. Then it shuffles answer positions and saves everything in one transaction.

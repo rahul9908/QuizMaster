@@ -51,7 +51,7 @@ def load_settings() -> Settings:
     return Settings(
         db_path=env("DB_PATH", "/data/quizmaster.db"),
         upload_dir=env("UPLOAD_DIR", "/data/uploads"),
-        upload_max_mb=float(env("UPLOAD_MAX_MB", "50")),
+        upload_max_mb=float(env("UPLOAD_MAX_MB", "75")),
         # Only pdf/txt have sniffers; anything else in the env var is ignored.
         allowed_extensions=frozenset(
             e.strip().lower().lstrip(".") for e in env("ALLOWED_EXTENSIONS", "pdf,txt").split(",")

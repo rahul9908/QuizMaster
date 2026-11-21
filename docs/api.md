@@ -79,8 +79,8 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 
 | Env var | Default | Meaning |
 |---|---|---|
-| `UPLOAD_MAX_MB` | `50` | Max upload size (checked while streaming; 413 beyond) |
-| `MAX_PDF_PAGES` | `1500` | Max PDF pages (the UI advertises up to 300 pages) |
+| `UPLOAD_MAX_MB` | `75` | Max upload size (checked while streaming; 413 beyond) |
+| `MAX_PDF_PAGES` | `2000` | Max PDF pages (the UI advertises up to 300 pages) |
 | `ALLOWED_EXTENSIONS` | `pdf,txt` | Also checked against content (`%PDF-` magic; TXT must decode as UTF-8 or fallback encoding) |
 | `UPLOAD_TIMEOUT_S` | `60` | Seconds allowed to receive the whole upload body; slower → 408 `REQUEST_TIMEOUT`. A queue slot is reserved only after the file is fully received and validated |
 | `UPLOAD_RATE_LIMIT` | `5/hour` | Uploads per client IP. Retries and whole-quiz regenerations count here too (each makes a full quiz) |

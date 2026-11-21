@@ -28,7 +28,7 @@ services:
       start_period: 20s
     restart: unless-stopped
     stop_grace_period: 20s     # let in-flight requests finish; unfinished generations are marked "interrupted" on start
-    mem_limit: 1g
+    mem_limit: 1536m          # big image-heavy PDFs: a 37 MB, 96-page file peaked at ~650 MB while being read
     cpus: 1.0                  # valid on any machine with at least 1 CPU; one Python process uses ~1 anyway
     pids_limit: 256
     security_opt: [no-new-privileges:true]

@@ -246,7 +246,7 @@ function PlayButton({ quiz, user, onPlay, onStart }) {
 const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 function Upload({ user, onUploaded, health, onShow, onEdit }) {
-  const maxMb = health?.upload_max_mb || 50; // the server's real limits (UPLOAD_MAX_MB, MAX_PDF_PAGES)
+  const maxMb = health?.upload_max_mb || 75; // the server's real limits (UPLOAD_MAX_MB, MAX_PDF_PAGES)
   const input = useRef(null);
   const [file, setFile] = useState(null);
   const [drag, setDrag] = useState(false);
