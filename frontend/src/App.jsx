@@ -222,7 +222,8 @@ function Leaderboard({ user, quizId, onSelect }) {
   const [qErr, setQErr] = useState(null);
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
-  useLive(() => api('/quizzes').then((d) => setQuizzes(d.quizzes.filter((q) => q.status === 'ready')), setQErr), 60000, [], 'library');
+  useLive(() => api('/quizzes').then((d) => { setQuizzes(d.quizzes.filter((q) => q.status === 'ready')); setQErr(null); },
+    (e) => setQuizzes((old) => { if (!old.length) setQErr(e); return old; })), 60000, [], 'library'); // a failed refresh keeps the list
   useEffect(() => { setData(null); setErr(null); }, [quizId]);
   // Real time: anyone's new score appears at once (live stream), with a slow refresh as a fallback.
   useLive(() => api(quizId ? `/quizzes/${encodeURIComponent(quizId)}/leaderboard?limit=100` : '/leaderboard?limit=100')
