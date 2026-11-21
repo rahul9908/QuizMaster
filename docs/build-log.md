@@ -490,3 +490,7 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Live check ($0): with the main model set to a non-existent id, the call failed (HTTP 400, $0), the free model took over and produced a 5-question quiz in 20 s, ledger rows show $0 / free_model.
 - The flaky regeneration test used 5 s thread waits; widened to 15 s for loaded machines. 293 tests pass.
 - README: fallback added under "Resilience and fault tolerance"; "Infrastructure and platform hardening" removed (user).
+
+## 2026-11-21T09:40Z - main session: live run with real keys
+- Fresh clone, start.sh, real keys (Haiku + xAI), port 8099. Uploaded allaboutdogs.pdf: ready in 8.2 s, 8 questions, title "All About Dogs", sources on page 1. Played as a second player with a hint, finished 4/8. Chat: an in-document answer citing page 1 ($0.00020) and an off-topic nudge with no AI call. One Captain Quizbeard intro voiced by xAI (120 KB MP3, $0.0019, cached after).
+- Cost from the ledger: make $0.00096, play $0.00020, total about $0.001 per quiz plus chat. README updated with these numbers.

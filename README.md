@@ -106,6 +106,19 @@ They're original SVG characters animated with CSS, with seven moods: idle, think
 | Graceful degradation | At $0 left, new quizzes pause with a clear message. Playing, hints, scores, leaderboards and chat (answering from the document) keep working; voice switches to the browser. |
 | Full cost ledger | Every call is logged with model, tokens, cost and phase (make, edit, play). Per-quiz totals are on the Cost page and at `GET /api/quizzes/{id}/cost`. |
 
+**What one quiz actually cost** (live run with real keys: `claude-haiku-5.5` and xAI, from the app's own ledger)
+
+| Step | Time | Cost |
+|---|---|---|
+| Make a quiz from a 2-page PDF (8 questions) | 8.2 s | **$0.00096** |
+| Play it, with a hint | instant | $0 (written at upload) |
+| One chat answer | ~2 s | $0.00020 |
+| An off-topic chat question | instant | $0 (no AI call) |
+| One quizmaster voice line (xAI) | ~2 s | $0.0019, once; cached after that |
+| **Make + play + chat** | | **about $0.001** |
+
+At that rate, the $1.50 OpenRouter cap covers roughly 1,500 quizzes.
+
 **Resilience and fault tolerance** (the AI provider cut off mid-quiz)
 
 | Safeguard | How |
