@@ -413,3 +413,10 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Profile menu shows Quizzes and Rank only (Correct removed, as asked).
 - Verified: 260 tests; profile, voice and chat browser suites.
 
+
+## 2026-11-21T03:20Z - main session: Cost page
+- User asked for a "Cost" window under History showing the API cost and other figures per quiz, as a table.
+- Backend: `GET /api/costs/quizzes` joins every quiz with an aggregate of the `ai_calls` ledger (cost per phase: make, edit, play; calls and failed calls; OpenRouter tokens in/out; xAI voice characters; models). No new table: the ledger already records every call, so the page reads the same numbers the budget guard enforces.
+- Frontend: summary cards (total spent, each provider against its budget with a bar, average cost to make, cost to play) and the per-quiz table in a scroll box; refreshes live with the library.
+- Decision: the page is visible to every signed-in player, like `/api/costs`, which was already public (aggregate spend only; no keys, no prompts, no document text).
+- Verified: 262 tests; mocked browser check at desktop and phone widths (nav order, cards, row figures, no page overflow). One check failed first because CSS uppercases the card labels; the test was wrong, not the page.

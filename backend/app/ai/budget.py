@@ -251,6 +251,37 @@ def quiz_cost(quiz_id: str, default_mode: str) -> dict:
             "total_usd": round(make["total_usd"] + edit["total_usd"] + play["total_usd"], 6)}
 
 
+def quiz_breakdown() -> dict:
+    """quiz_id -> what its AI work used, from the ledger: cost per phase (make / edit / play), calls, failed
+    calls, tokens in and out (OpenRouter), voice characters (xAI) and the models used."""
+    c = _conn()
+    try:
+        rows = c.execute("""SELECT quiz_id, phase, provider, COUNT(*), SUM(status != 'ok'), COALESCE(SUM(tokens_in), 0),
+                            COALESCE(SUM(tokens_out), 0), COALESCE(SUM(cost_usd), 0), GROUP_CONCAT(DISTINCT model)
+                            FROM ai_calls WHERE quiz_id IS NOT NULL GROUP BY quiz_id, phase, provider""").fetchall()
+    finally:
+        c.close()
+    out = {}
+    for qid, phase, provider, calls, failed, tin, tout, cost, models in rows:
+        q = out.setdefault(qid, {"make_usd": 0.0, "edit_usd": 0.0, "play_usd": 0.0, "total_usd": 0.0, "calls": 0,
+                                 "failed_calls": 0, "tokens_in": 0, "tokens_out": 0, "voice_chars": 0, "models": set()})
+        q[f"{phase}_usd"] += cost
+        q["total_usd"] += cost
+        q["calls"] += calls
+        q["failed_calls"] += failed or 0
+        if provider == "xai":
+            q["voice_chars"] += tin
+        else:
+            q["tokens_in"] += tin
+            q["tokens_out"] += tout
+        q["models"].update(m for m in (models or "").split(",") if m)
+    for q in out.values():
+        for k in ("make_usd", "edit_usd", "play_usd", "total_usd"):
+            q[k] = round(q[k], 6)
+        q["models"] = sorted(q["models"])
+    return out
+
+
 def costs_summary(mode: str, worst_case: dict) -> dict:
     """worst_case: provider -> worst-case cost of the next unit of work (used for `blocked`).
     quizzes_made = quizzes generated successfully (any mode); avg_make_usd = mean make cost of

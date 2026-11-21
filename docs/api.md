@@ -490,6 +490,21 @@ Overall spend against budget.
 ```
 `remaining_usd` = min(local budget − spent, provider-reported remaining when known, today's share − spent today). `daily_limit_usd` is `null` when `AI_DAILY_BUDGET_SHARE` is 1 (no daily cap). `blocked` = guard refuses new calls.
 
+### GET /api/costs/quizzes
+The Cost page: the summary above plus every quiz (newest first) with what its AI work used, from the ledger of every call.
+```json
+200 {
+  "summary": { "...": "same as GET /api/costs" },
+  "quizzes": [
+    { "id": "q_abc", "title": "Photosynthesis", "owner_username": "alice", "created_at": "2026-11-19T10:00:00Z",
+      "status": "ready", "ai_mode": "live", "make_usd": 0.0042, "edit_usd": 0.0011, "play_usd": 0.0003,
+      "total_usd": 0.0056, "calls": 5, "failed_calls": 1, "tokens_in": 12400, "tokens_out": 2100,
+      "voice_chars": 180, "models": ["openai/gpt-4o-mini"] }
+  ]
+}
+```
+`make` = generation, `edit` = owner regenerations, `play` = hints, chat and voice. `tokens_*` are OpenRouter; `voice_chars` are characters sent to xAI. `failed_calls` = calls that did not finish (refused, timed out, invalid output). A quiz with no AI calls shows zeros.
+
 ---
 
 ## Not in v2

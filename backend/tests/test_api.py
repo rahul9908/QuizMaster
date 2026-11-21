@@ -410,3 +410,16 @@ def test_uploader_key_attempts_excluded_from_leaderboard(make_client):
     assert p["attempts"][0]["correct"] == 1 and p["attempts"][0]["attempt_id"].startswith("a_")
     assert c.get("/api/players/guest").json()["attempts"][0]["counts_for_leaderboard"] is True
 
+
+
+def test_cost_page_lists_every_quiz(client, fake_ai):
+    fake_ai.cost_breakdown = lambda: {}
+    qid = ready_quiz(client)
+    fake_ai.cost_breakdown = lambda: {qid: {"make_usd": 0.004, "edit_usd": 0.0, "play_usd": 0.001, "total_usd": 0.005,
+                                            "calls": 2, "failed_calls": 0, "tokens_in": 900, "tokens_out": 8000,
+                                            "voice_chars": 0, "models": ["m"]}}
+    other = ready_quiz(client)
+    d = client.get("/api/costs/quizzes").json()
+    assert "summary" in d and [q["id"] for q in d["quizzes"]] == [other, qid]   # newest first
+    row = {q["id"]: q for q in d["quizzes"]}
+    assert row[qid]["total_usd"] == 0.005 and row[qid]["title"] and row[other]["calls"] == 0  # no AI work yet: $0

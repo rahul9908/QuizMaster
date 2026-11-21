@@ -158,3 +158,19 @@ def test_tiny_total_budget_is_not_called_a_daily_limit(monkeypatch):
     monkeypatch.setenv("OPENROUTER_BUDGET_USD", "0.0001")
     monkeypatch.setenv("AI_DAILY_BUDGET_SHARE", "0.25")
     assert ai.budget_scope() == "total"
+
+
+def test_quiz_breakdown_per_phase_and_provider(write, live, monkeypatch):
+    """The cost page's numbers come straight from the ledger: cost per phase, calls, tokens and voice characters."""
+    monkeypatch.setenv("XAI_BUDGET_USD", "1")
+    qs = [good_question(SENTENCES[i], f"answer{i}", i) for i in range(6)]
+    live(FakeOpenRouter([(200, model_reply(qs), 0.004)]))
+    ai.generate_quiz("BK1", write("c.txt", "\n".join(SENTENCES)), "txt")
+    rid = budget.reserve("xai", "BK1", "play", "atlas", 0.01)
+    budget.settle(rid, tokens_in=120, tokens_out=0, cost=0.0018, cost_source="computed", status="ok")
+    rid = budget.reserve("openrouter", "BK1", "play", "m", 0.01)
+    budget.settle(rid, tokens_in=0, tokens_out=0, cost=0.0, cost_source="none", status="http_429")
+    b = ai.cost_breakdown()["BK1"]
+    assert b["make_usd"] == 0.004 and b["play_usd"] == 0.0018 and b["total_usd"] == 0.0058
+    assert b["calls"] == 3 and b["failed_calls"] == 1 and b["voice_chars"] == 120
+    assert b["tokens_in"] == 1000 and b["tokens_out"] == 500 and "atlas" in b["models"]

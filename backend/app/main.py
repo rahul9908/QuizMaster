@@ -1064,6 +1064,20 @@ def costs():
     return require_ai().costs_summary()
 
 
+@api.get("/costs/quizzes")
+def costs_per_quiz(conn=Depends(get_db)):
+    """The cost page: every quiz with what its AI work cost to make, edit and play (newest first), plus the
+    per-provider summary. From the app's own ledger of every AI call."""
+    ai = require_ai()
+    usage = ai.cost_breakdown() if hasattr(ai, "cost_breakdown") else {}
+    empty = {"make_usd": 0.0, "edit_usd": 0.0, "play_usd": 0.0, "total_usd": 0.0, "calls": 0, "failed_calls": 0,
+             "tokens_in": 0, "tokens_out": 0, "voice_chars": 0, "models": []}
+    rows = conn.execute("SELECT id, title, owner_username, created_at, status, ai_mode FROM quizzes "
+                        "ORDER BY created_at DESC, rowid DESC").fetchall()
+    return {"summary": ai.costs_summary(),
+            "quizzes": [{**dict(r), **usage.get(r["id"], empty)} for r in rows]}
+
+
 # ---------------------------------------------------------------- owner endpoints
 
 def full_question(conn, q) -> dict:

@@ -36,6 +36,11 @@ def quiz_cost(quiz_id: str) -> dict:
     return budget.quiz_cost(quiz_id, ai_mode())
 
 
+def cost_breakdown() -> dict:
+    """quiz_id -> cost per phase, calls, tokens, voice characters and models (see budget.quiz_breakdown)."""
+    return budget.quiz_breakdown()
+
+
 def costs_summary() -> dict:
     return budget.costs_summary(ai_mode(), {"openrouter": quiz_worst_case(fetch=False), "xai": 0.0})
 

@@ -6,6 +6,7 @@ import Edit from './Edit.jsx';
 import Bell from './Bell.jsx';
 import QuizChat from './Chat.jsx';
 import ProfileMenu from './Profile.jsx';
+import Costs from './Costs.jsx';
 import { QuizPage } from './Library.jsx';
 import Ico, { BrandMark } from './icons.jsx';
 import { Btn, ScreenGlow, Skel, Tip, ToastHost, useLive, LiveDot } from './ui.jsx';
@@ -110,6 +111,7 @@ export default function App() {
   else if (view.name === 'results') body = <Results result={view.result} go={go} fromHistory={view.fromHistory} />;
   else if (view.name === 'edit') body = <Edit key={view.quizId} quizId={view.quizId} onBack={() => go('library')} />;
   else if (view.name === 'leaderboard') body = <Leaderboard user={user} quizId={view.quizId || ''} onSelect={(id) => setView({ name: 'leaderboard', quizId: id })} />;
+  else if (view.name === 'cost') body = <Costs user={user} />;
   else if (view.name === 'me') body = <History user={user} onPlay={play} onBoard={(quizId) => setView({ name: 'leaderboard', quizId })} />;
   else body = <Library user={user} health={health} onPlay={play}
       onEdit={(quizId) => setView({ name: 'edit', quizId })} onBoard={(quizId) => setView({ name: 'leaderboard', quizId })} />;
@@ -124,6 +126,7 @@ export default function App() {
             <button type="button" onClick={() => go('library')} aria-current={view.name === 'library' ? 'page' : undefined}><Ico n="library" />Library</button>
             <button type="button" onClick={() => go('leaderboard')} aria-current={view.name === 'leaderboard' ? 'page' : undefined}><Ico n="board" />Leaderboard</button>
             <button type="button" onClick={() => go('me')} aria-current={view.name === 'me' ? 'page' : undefined}><Ico n="history" />History</button>
+            <button type="button" onClick={() => go('cost')} aria-current={view.name === 'cost' ? 'page' : undefined}><Ico n="coin" />Cost</button>
             <div className="side-foot">
               <Bell viewKey={view.name} onEdit={(quizId) => setView({ name: 'edit', quizId })} onBoard={(quizId) => setView({ name: 'leaderboard', quizId })} />
             </div>
