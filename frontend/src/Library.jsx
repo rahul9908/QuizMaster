@@ -185,11 +185,28 @@ function Failed({ quiz, user, onRetried, onShow }) {
       setBusy(false);
     }
   }
+  async function remove() {
+    if (!window.confirm('Delete this quiz? It will be removed for everyone.')) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      await api(`/quizzes/${quiz.id}`, { method: 'DELETE', editKey: getEditKey(quiz.id) });
+      localStorage.removeItem('qm_editkey:' + quiz.id);
+      onRetried(); // reload the list without it
+    } catch (e) {
+      setErr(e);
+      setBusy(false);
+    }
+  }
   if (quiz.failure_code === 'duplicate' && quiz.duplicate_of) {
     return (
       <>
         <p className="notice">Already in the library. No new quiz was made.</p>
-        <p><Btn variant="primary" icon="next" onClick={() => onShow(quiz.duplicate_of)}>Show it</Btn></p>
+        <p className="regen-row">
+          <Btn variant="primary" icon="next" onClick={() => onShow(quiz.duplicate_of)}>Show it</Btn>
+          {owner && <button type="button" className="icon-del" onClick={remove} disabled={busy}
+            title="Delete this quiz" aria-label="Delete this quiz"><Ico n="trash" /></button>}
+        </p>
       </>
     );
   }
@@ -203,8 +220,12 @@ function Failed({ quiz, user, onRetried, onShow }) {
       )}
       {asked && !ready && <p className="meta" role="status">{asked === 'sent' ? 'Request sent' : 'Already requested'}. Updates when the owner retries.</p>}
       {ready && <p><Btn variant="primary" icon="play" onClick={onRetried}>Ready - play</Btn></p>}
-      {owner && quiz.retryable && (
-        <p><Btn variant="primary" icon="retry" onClick={retry} disabled={busy}>{busy ? 'Retrying...' : 'Retry'}</Btn></p>
+      {owner && (
+        <p className="regen-row">
+          {quiz.retryable ? <Btn variant="primary" icon="retry" onClick={retry} disabled={busy}>{busy ? 'Retrying...' : 'Retry'}</Btn> : <span />}
+          <button type="button" className="icon-del" onClick={remove} disabled={busy}
+            title="Delete this quiz" aria-label="Delete this quiz"><Ico n="trash" /></button>
+        </p>
       )}
       {owner && !quiz.retryable && <p className="meta">Retrying won't help. Upload a different file.</p>}
       <Err error={err} />
