@@ -8,6 +8,7 @@ RUN pip install -r requirements.txt
 
 RUN useradd --create-home --uid 10001 app && mkdir -p /data/uploads && chown -R app:app /data
 COPY --chown=app:app app ./app
+COPY --chown=app:app seed ./seed
 COPY --chown=app:app tests ./tests
 COPY --chown=app:app pytest.ini .
 

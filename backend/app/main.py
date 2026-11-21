@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, StrictInt
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import db, events, worker
+from app import db, events, seed, worker
 from app.config import Settings, load_settings
 
 log = logging.getLogger("quizmaster")
@@ -907,7 +907,8 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
         # The owner is the name that uploaded it; another name on the same browser plays (and ranks) normally.
         # Quizzes from before uploads needed a name fall back to the edit key.
         name = player["username"]  # the stored capitals, whatever was typed this time
-        is_uploader = (quiz["owner_username"].casefold() == name.casefold() if quiz["owner_username"]
+        # Seeded base quizzes have a label but no key: nobody owns them, so every name ranks.
+        is_uploader = (quiz["owner_username"].casefold() == name.casefold() if quiz["owner_username"] and quiz["edit_key_hash"]
                        else key_matches(quiz["edit_key_hash"], edit_key))
         # "Up to 3 hints per quiz": the first attempt gets the quiz's hints (never more than 3); practice
         # attempts get none (the answers were already shown in the first one).
@@ -1621,6 +1622,12 @@ async def lifespan(app: FastAPI):
     os.makedirs(os.path.dirname(os.path.abspath(s.db_path)), exist_ok=True)
     os.makedirs(s.upload_dir, exist_ok=True)
     db.init_db(s.db_path, s.hints_per_quiz)  # schema + mark interrupted quizzes failed
+    try:
+        n = seed.seed_if_empty(s.db_path, s.seed_file)  # base quizzes on a fresh install only
+        if n:
+            log.info("seeded %d base quiz(zes) from %s", n, s.seed_file)
+    except Exception:
+        log.exception("seeding failed; starting with an empty library")
     if worker.ai is not None:
         try:
             worker.ai.init(s.db_path)

@@ -463,3 +463,10 @@ Milestones for setup, decisions, and submission. Times in UTC.
 ## 2026-11-21T07:55Z - main session: evaluator-style run before keys
 - release-agent cloned from GitHub into an empty folder and followed the README with the start scripts. start.sh (start, stop, restart, test, reset) passed; start.ps1/start.cmd failed on Windows PowerShell 5.1 because $ErrorActionPreference="Stop" turns Docker's stderr warnings into a fatal error. Fixed (Continue; exit codes are checked) and re-run from a clean clone: started and healthy.
 - Added: GitHub Actions (backend tests + frontend build, no secrets), scripts/smoke.sh and scripts/smoke.ps1 (10-step player journey, both passed), README "Known limits" and a cost-source line, DELETE documented in docs/api.md.
+
+## 2026-11-21T08:30Z - backend-agent: base quizzes (seed)
+- Added `app/seed.py` (`python -m app.seed export <file|-> [--db]`, and `seed_if_empty` called at startup) and `backend/seed/quizzes.json`, copied into the image. A fresh install with an empty quizzes table imports it in one transaction; the emptiness check runs inside that transaction, so it can't run twice or onto a DB with quizzes. `SEED_FILE` (default the shipped file, empty = off) is in `.env.example`.
+- Decisions: the file holds only public content (questions, hints, quizmaster lines, document sha256 fingerprints so duplicates are still refused, and the chat passages). Passages are stored and inserted, not re-parsed: the shipped file needs no uploaded PDF. No edit key, no player rows (a seeded owner label must not make the name claimable), no attempts, IPs or ledger rows. Seeded quizzes have stored_path "" and no owner key, so owner endpoints answer 404.
+- Bug found while designing: `owner_username` alone made the name that matches it "the uploader" (unranked). With a seeded label that would silently unrank a real player; the check now needs an edit key hash too (uploads always set both).
+- Test conftest sets `SEED_FILE=""` so the shipped quizzes don't appear in every test.
+- Initial seed exported from a copy of the live DB file (docker compose cp; the live DB was never written).

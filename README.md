@@ -56,6 +56,12 @@ Every setting is listed and explained in `.env.example`. The API contract is in 
 
 > **When the budget runs out the app keeps running.** Only new AI spending stops: making and regenerating quizzes is refused with a clear message, while playing, hints, scores, leaderboards and the chat (answering from the document itself) keep working. The voice falls back to the browser's. The only spending limits are the budgets you set (and your key's own limit). An optional daily cap is available (`AI_DAILY_BUDGET_SHARE`, e.g. `0.25`).
 
+## Base quizzes
+
+A fresh install starts with the quizzes in `backend/seed/quizzes.json` (shipped in the image, imported once when the library is empty; they have no owner, so nobody can edit or delete them). To change the set, upload the quizzes in your own copy, then re-export and rebuild:
+`docker compose exec -T backend python -m app.seed export - > backend/seed/quizzes.json` and `docker compose up -d --build`.
+The file holds only quiz content (no keys, attempts or IPs). `SEED_FILE=` (empty) turns seeding off.
+
 ## How it holds up
 
 **Cheating.** Questions are sent without the correct answer, the source quote or the hints. An answer is checked on the server and revealed only after it's locked; answering twice is refused. Hints are counted on the server (at most 3 per player per quiz, on the first attempt only) and never contain the answer. Only the first attempt at a quiz is ranked, so replaying after seeing the answers doesn't help. Each attempt has a secret token (stored hashed, compared in constant time); a wrong token gets the same 404 as a missing attempt. The quiz owner is recognised by a secret edit key only, and the owner's own attempts are never ranked. The backend isn't reachable directly: only nginx on :8080, which overwrites `X-Forwarded-For`, so client IPs can't be faked.
