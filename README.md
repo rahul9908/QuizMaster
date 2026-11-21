@@ -18,17 +18,6 @@ There are three quizmasters: **The Archivist** (a theatrical librarian), **Capta
 
 ## Things I Considered
 
-**Cheating** (assume they're reading network traffic and calling the API directly)
-- **No answers in the browser.** I checked every endpoint: questions arrive without `correct_index`, the source quote or the hints.
-- **Answers are checked on the server.** The answer and quote appear only in the answer response, after you lock in.
-- **One answer per question.** Answering twice is refused, and racing 4 answers at once gets 1 accepted and 3 refused.
-- **Hints are counted on the server.** At most 3 per player per quiz, enforced again by a database trigger. Twelve parallel hint requests got exactly 3 through.
-- **Only the first attempt counts,** so replaying after seeing the answers doesn't help. Even an unfinished first attempt is the one that ranks.
-- **Every attempt has a secret token,** stored hashed and compared in constant time. A wrong token gets the same 404 as a missing attempt, so you can't probe for attempts.
-- **Edit keys work the same way.** A wrong one gets the same 404 as an unknown quiz, so nothing gives away whether a quiz exists.
-- **Faking your IP doesn't work.** nginx overwrites `X-Forwarded-For` with your real address.
-- **Extra fields are ignored.** Sending `correct: true` or `score: 10` in a request body does nothing.
-
 **Credentials**
 - **Keys live only in `.env`,** which is gitignored. The repo ships `.env.example` with empty placeholders.
 - **Keys go only into request headers** to the providers. They're never logged, never sent to the browser, and not in the image or its layers.
@@ -43,6 +32,17 @@ There are three quizmasters: **The Archivist** (a theatrical librarian), **Capta
 - **The server shuffles answer positions itself,** so a document can't steer every answer into slot B.
 - **Titles and intros can't give away an answer.** If one would, the title falls back to the document's topic words.
 - **The quiz follows the document, not the world.** A document that says the sun orbits the earth gets a quiz about what *the document* says.
+
+**Cheating** (assume they're reading network traffic and calling the API directly)
+- **No answers in the browser.** I checked every endpoint: questions arrive without `correct_index`, the source quote or the hints.
+- **Answers are checked on the server.** The answer and quote appear only in the answer response, after you lock in.
+- **One answer per question.** Answering twice is refused, and racing 4 answers at once gets 1 accepted and 3 refused.
+- **Hints are counted on the server.** At most 3 per player per quiz, enforced again by a database trigger. Twelve parallel hint requests got exactly 3 through.
+- **Only the first attempt counts,** so replaying after seeing the answers doesn't help. Even an unfinished first attempt is the one that ranks.
+- **Every attempt has a secret token,** stored hashed and compared in constant time. A wrong token gets the same 404 as a missing attempt, so you can't probe for attempts.
+- **Edit keys work the same way.** A wrong one gets the same 404 as an unknown quiz, so nothing gives away whether a quiz exists.
+- **Faking your IP doesn't work.** nginx overwrites `X-Forwarded-For` with your real address.
+- **Extra fields are ignored.** Sending `correct: true` or `score: 10` in a request body does nothing.
 
 **Big and broken uploads** (all tried)
 - **50 MB cap,** checked while the file streams in, so 50 MB + 1 byte is refused, even without a Content-Length header.
