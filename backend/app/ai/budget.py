@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from .models import BudgetExhausted
 
 PROVIDERS = ("openrouter", "xai")
-_DEFAULT_BUDGET = {"openrouter": "1.00", "xai": "0"}
+_DEFAULT_BUDGET = {"openrouter": "1.50", "xai": "1.50"}
 _DB: str | None = None
 log = logging.getLogger(__name__)
 

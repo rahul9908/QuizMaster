@@ -81,11 +81,11 @@ def test_costs_summary_shape(write, live):
     s = ai.costs_summary()
     assert s["ai_mode"] == "live" and s["quizzes_made"] == 1 and s["avg_make_usd"] == 0.004
     orr, xai = s["providers"]
-    assert orr == {"provider": "openrouter", "spent_usd": 0.004, "budget_usd": 1.0,
-                   "provider_reported_remaining_usd": 4.2, "remaining_usd": 0.996, "blocked": False,
+    assert orr == {"provider": "openrouter", "spent_usd": 0.004, "budget_usd": 1.5,
+                   "provider_reported_remaining_usd": 4.2, "remaining_usd": 1.496, "blocked": False,
                    "daily_limit_usd": None, "spent_today_usd": 0.004}
-    assert xai == {"provider": "xai", "spent_usd": 0, "budget_usd": 0.0, "provider_reported_remaining_usd": None,
-                   "remaining_usd": 0, "blocked": True, "daily_limit_usd": None, "spent_today_usd": 0}
+    assert xai == {"provider": "xai", "spent_usd": 0, "budget_usd": 1.5, "provider_reported_remaining_usd": None,
+                   "remaining_usd": 1.5, "blocked": False, "daily_limit_usd": None, "spent_today_usd": 0}
     assert ai.generation_available() is True
 
 

@@ -210,8 +210,8 @@ No keys = **demo mode**: fill-in-the-blank questions from the document and the b
 |---|---|---|
 | `OPENROUTER_API_KEY` | AI writes quizzes and answers chat | empty = demo mode |
 | `XAI_API_KEY` | Real quizmaster voices | empty = browser voice |
-| `OPENROUTER_BUDGET_USD` | Spending cap; the app stops just before it | `1.00` |
-| `XAI_BUDGET_USD` | Voice spending cap (`0` = never use xAI) | `0` |
+| `OPENROUTER_BUDGET_USD` | Spending cap; the app stops just before it | `1.50` |
+| `XAI_BUDGET_USD` | Voice spending cap (`0` = never use xAI) | `1.50` |
 | `OPENROUTER_MODEL` | Main model | empty = `anthropic/claude-haiku-5.5` |
 | `OPENROUTER_FALLBACK_MODEL` | Free model tried once when the main one can't be used | empty = no fallback |
 | `AI_REASONING` | Hidden model "thinking": `off` is fast; `low`/`medium`/`high` if needed | `off` |

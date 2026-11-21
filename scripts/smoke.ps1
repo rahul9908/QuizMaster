@@ -26,9 +26,20 @@ $k2 = (Call POST '/players' @{} @{ username = $p2 }).player_key
 if (-not $k1 -or -not $k2) { Die 'no player_key' }
 Ok "created players $p1 (uploader) and $p2 (player)"
 
-# Unique text each run (the library refuses duplicate documents).
-$lines = 1..14 | ForEach-Object { "The $(Rnd 7) harbour keeps $(Rnd 6) lanterns on the $(Rnd 8) pier, and the $(Rnd 5) keeper counts $(Rnd 11) ships before the $(Rnd 6) tide turns each evening." }
-$text = ($lines -join "`n") + "`n"
+# A short real document (the AI refuses gibberish), plus a unique line: the library refuses duplicate documents.
+$text = "Smoke test run $s.`n" + @'
+The water cycle moves water between the oceans, the air and the land.
+Evaporation happens when sunlight warms the ocean and turns liquid water into vapour.
+Condensation happens when that vapour cools high in the sky and forms clouds of tiny droplets.
+Precipitation falls from the clouds as rain, snow, sleet or hail.
+Rivers carry rainwater downhill until it reaches a lake or the sea.
+Some rainwater soaks into the soil and becomes groundwater stored in rock layers called aquifers.
+Plants pull water from the soil through their roots and release vapour through their leaves, a process called transpiration.
+Glaciers store fresh water as ice for hundreds or even thousands of years.
+About ninety-seven percent of the water on Earth is salty seawater.
+Most of the remaining fresh water is frozen in ice sheets at the poles.
+The sun provides the energy that drives the whole water cycle.
+'@ + "`n"
 # Build the multipart body by hand so it also works on Windows PowerShell 5.1 (no -Form there).
 $bd = [guid]::NewGuid().ToString('N'); $crlf = "`r`n"
 $mp = "--$bd${crlf}Content-Disposition: form-data; name=`"username`"$crlf$crlf$p1$crlf" +

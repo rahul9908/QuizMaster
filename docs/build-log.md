@@ -494,3 +494,7 @@ Milestones for setup, decisions, and submission. Times in UTC.
 ## 2026-11-21T09:40Z - main session: live run with real keys
 - Fresh clone, start.sh, real keys (Haiku + xAI), port 8099. Uploaded allaboutdogs.pdf: ready in 8.2 s, 8 questions, title "All About Dogs", sources on page 1. Played as a second player with a hint, finished 4/8. Chat: an in-document answer citing page 1 ($0.00020) and an off-topic nudge with no AI call. One Captain Quizbeard intro voiced by xAI (120 KB MP3, $0.0019, cached after).
 - Cost from the ledger: make $0.00096, play $0.00020, total about $0.001 per quiz plus chat. README updated with these numbers.
+
+## 2026-11-21T15:01Z: Evaluator-style install test, smoke fix, budget defaults
+- Fresh clone + README steps on a spare port with real keys: start.sh healthy, but the live smoke test failed (provider content filter refused the random-word document). Smoke scripts now upload a short real paragraph plus a unique line. Live and stub smoke 10/10; spent $0.0027.
+- Defaults now match the approved $1.50 per provider (code, .env.example, README, api.md); test_budget updated. 293 tests pass.

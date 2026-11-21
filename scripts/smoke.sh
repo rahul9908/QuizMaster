@@ -31,14 +31,22 @@ call POST /players 201 -H "$J" -d "{\"username\":\"$P1\"}"; K1=$(field player_ke
 call POST /players 201 -H "$J" -d "{\"username\":\"$P2\"}"; K2=$(field player_key); [ -n "$K2" ] || fail "no player_key"
 ok "created players $P1 (uploader) and $P2 (player)"
 
-# Unique text each run (the library refuses duplicate documents). The long random word is the stub quiz's answer word.
+# A short real document (the AI refuses gibberish), plus a unique line: the library refuses duplicate documents.
 DOC="smoke_$S.txt"
-i=0
-while [ $i -lt 14 ]; do
-  printf 'The %s harbour keeps %s lanterns on the %s pier, and the %s keeper counts %s ships before the %s tide turns each evening.\n' \
-    "$(rnd 7)" "$(rnd 6)" "$(rnd 8)" "$(rnd 5)" "$(rnd 11)" "$(rnd 6)" >> "$DOC"
-  i=$((i+1))
-done
+echo "Smoke test run $S." > "$DOC"
+cat >> "$DOC" <<'TXT'
+The water cycle moves water between the oceans, the air and the land.
+Evaporation happens when sunlight warms the ocean and turns liquid water into vapour.
+Condensation happens when that vapour cools high in the sky and forms clouds of tiny droplets.
+Precipitation falls from the clouds as rain, snow, sleet or hail.
+Rivers carry rainwater downhill until it reaches a lake or the sea.
+Some rainwater soaks into the soil and becomes groundwater stored in rock layers called aquifers.
+Plants pull water from the soil through their roots and release vapour through their leaves, a process called transpiration.
+Glaciers store fresh water as ice for hundreds or even thousands of years.
+About ninety-seven percent of the water on Earth is salty seawater.
+Most of the remaining fresh water is frozen in ice sheets at the poles.
+The sun provides the energy that drives the whole water cycle.
+TXT
 call POST /quizzes 202 -H "X-Player-Key: $K1" -F "username=$P1" -F "file=@$DOC;type=text/plain"
 QID=$(field id); EK=$(field edit_key); [ -n "$QID" ] && [ -n "$EK" ] || fail "upload gave no id/edit_key"
 ok "uploaded document as quiz $QID"

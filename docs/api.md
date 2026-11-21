@@ -105,8 +105,8 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 | `PERSONA_LINES` | `fixed` | `fixed`: quizmaster reactions/verdicts come from the handwritten set shared by all quizzes (the model writes less; each line is voiced once by xAI, then cached). `ai`: model-written lines per quiz |
 | `XAI_CHAT_VOICE` | `0` | `1`: chat replies are spoken by xAI too; `0`: the browser voice speaks them (free) |
 | `MIN_DOC_CHARS` / `MIN_DOC_WORDS` | `300` / `50` | Smallest document worth a quiz (characters / different words); less fails as `too_short` before any AI call |
-| `OPENROUTER_BUDGET_USD` | `1.00` | Local spend cap for OpenRouter (owned by ai-agent) |
-| `XAI_BUDGET_USD` | `0` | Local spend cap for xAI (quizmaster voice). `0` = browser voice only |
+| `OPENROUTER_BUDGET_USD` | `1.50` | Local spend cap for OpenRouter (owned by ai-agent) |
+| `XAI_BUDGET_USD` | `1.50` | Local spend cap for xAI (quizmaster voice). `0` = browser voice only |
 | `AI_MODE` | auto | `stub` forces stub; otherwise `live` when a key is set |
 | `DB_PATH` | `/data/quizmaster.db` | SQLite file (on the named volume) |
 | `UPLOAD_DIR` | `/data/uploads` | Stored uploads (on the named volume) |
