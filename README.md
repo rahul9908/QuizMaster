@@ -12,9 +12,9 @@ They're original SVG characters animated with CSS, with seven moods (idle, think
 
 ## Tech Stack
 
-The backend is **FastAPI** on Python 3.12, running as a single uvicorn process. It's small, typed and quick to build, which mattered on a 3-hour budget. Everything is stored in **SQLite** in WAL mode: one file, no database server to set up. Every check-then-write (scores, hints, attempt numbers, budget) runs inside a transaction, and migrations run at startup. The post-quiz chat finds its answers with SQLite's built-in full-text search, **FTS5**.
+I picked **FastAPI** on Python 3.12, running as a single uvicorn process, because it's small, typed and quick to build, and I had a 3-hour budget. Everything lives in **SQLite** in WAL mode: one file, no database server for anyone to set up. Every check-then-write (scores, hints, attempt numbers, budget) runs inside a transaction, and migrations run at startup. The post-quiz chat finds its answers with SQLite's built-in full-text search, **FTS5**.
 
-The UI is **React + Vite**, served by **nginx**. nginx is also the only door into the backend, which lets it add a flood guard and security headers in one place. Library, leaderboards and quiz pages update live for everyone through **server-sent events**, usually within a second.
+The UI is **React + Vite**, served by **nginx**. I made nginx the only door into the backend, so the flood guard and security headers live in one place. Library, leaderboards and quiz pages update live for everyone through **server-sent events**, usually within a second.
 
 For AI, **OpenRouter** writes the quizzes and answers chat. I developed on the free `nvidia/nemotron-3.5-super-vl:free`; with a real key the default is `anthropic/claude-haiku-5.5`, with a free model as the fallback. The quizmasters' voices come from **xAI text-to-speech** (atlas, rex and sal), cached after first use. No xAI key? The browser's own voice fills in for free. PDFs are read page by page with **pypdf**, plus a custom filter that strips hidden text before the AI ever sees it.
 
@@ -79,7 +79,11 @@ Sliding-window limiters, per IP unless noted, and every number is a setting in `
 | Live-update (SSE) connections | 20 per IP |
 | Any API request (nginx flood guard) | 20 per second, bursts of 40 |
 
-Three rules sit on top of those. **Cost-aware quota refunds**: a failure that cost nothing (too short, scanned, a duplicate, or a provider outage with nothing billed) gives the upload back, up to 30 a day, but failures that billed tokens still count, so a document built to fail can't loop paid calls. **Content-addressed deduplication**: a SHA-256 of the file catches identical uploads, and a fingerprint of the normalized text catches renamed or re-saved copies, both before any AI call. And **authenticated uploads**: you need a claimed username plus its player key.
+Three rules sit on top of those:
+
+- **Cost-aware quota refunds.** A failure that cost nothing (too short, scanned, a duplicate, or a provider outage with nothing billed) gives the upload back, up to 30 a day. Failures that billed tokens still count, so a document built to fail can't loop paid calls.
+- **Content-addressed deduplication.** A SHA-256 of the file catches identical uploads, and a fingerprint of the normalized text catches renamed or re-saved copies. Both run before any AI call.
+- **Authenticated uploads.** You need a claimed username plus its player key.
 
 ### Cost governance
 
@@ -117,15 +121,26 @@ What happens if the AI provider dies mid-quiz? Ideally, nobody notices.
 
 ## How I Built It
 
-I built this with **Claude Code** as the main session, coordinating a small team of project subagents that live in `.claude/agents/`. Three builders (backend-agent, ai-agent, frontend-agent) wrote the code. Three reviewers (security-agent, ai-qa-agent, release-agent) tried to break it. A deploy-agent handled git. Every step was approved before it ran, got its own commit, and has a timestamped entry in `docs/build-log.md`, across 80+ commits.
+I built this with **Claude Code** as the main session, running a small team of project subagents from `.claude/agents/`:
+
+- **Builders** wrote the code: backend-agent, ai-agent, frontend-agent.
+- **Reviewers** tried to break it: security-agent, ai-qa-agent, release-agent.
+- **deploy-agent** handled git.
+
+I approved every step before it ran. Each one got its own commit and a timestamped entry in `docs/build-log.md` (80+ commits).
 
 Roughly in order, here's how it came together:
 
-1. **Contract first.** The whole API went into `docs/api.md` before any code, so three builders working in parallel couldn't drift apart.
+1. **Contract first.** I wrote the whole API into `docs/api.md` before any code, so three builders working in parallel couldn't drift apart.
 2. **Backend core.** Players, library, play flow, server-side scoring, hint accounting, attempt tokens and rate limits, with transactions on every check-then-write.
 3. **AI pipeline.** Reading, generating, validating, the cost ledger and the budget guard. Plus a **demo mode** that builds fill-in-the-blank questions with no keys at all, so every screen and every test works offline.
 4. **Picking models.** I developed on the free Nemotron model. It costs $0 but allows only 50 requests a day, which teaches you to keep live tests tiny. The ledger showed it burning 8–12k output tokens per quiz on hidden reasoning, so reasoning is now off by default: about 8 seconds and ~1k tokens a quiz. With a real key, Haiku is the default and the free model is the fallback.
-5. **Chunking.** PDFs are read page by page and text files by lines, keeping positions like "page 4" or "lines 12–15". Hidden text is stripped and quotes, dashes, spaces and invisible characters are normalized. The text is grouped into ~2,500-character blocks, and up to 40,000 characters go to the AI. Longer documents get blocks sampled evenly from start to end, so a 2,000-page book costs about the same as a short file. Every quote is then located in the **full** document, not just the sample. Separately, the whole document is cut into ~700-character passages and indexed once in FTS5, so chat sends only the best matches.
+5. **Chunking.** I didn't want a 2,000-page book to cost 2,000 times more than a short file, so:
+   - PDFs are read page by page and text files by lines, keeping positions like "page 4" or "lines 12–15".
+   - Hidden text is stripped, and quotes, dashes, spaces and invisible characters are normalized.
+   - The text is grouped into ~2,500-character blocks. Up to 40,000 characters go to the AI; longer documents get blocks sampled evenly from start to end.
+   - Every quote is then located in the **full** document, not just the sample.
+   - Separately, the whole document is cut into ~700-character passages and indexed once in FTS5, so chat sends only the best matches.
 6. **One call, then strict checks.** A single AI call returns a title and 8 questions, each with 4 options, the answer, an exact quote and 3 hints. The server validates them, needs at least 5 survivors (otherwise it asks once more), shuffles the answers, and saves everything in one transaction.
 7. **Frontend.** Sign-in, library and upload, play, results, leaderboard, history, owner editing and cost, followed by a redesign and a UX and accessibility pass.
 8. **Review rounds.** The reviewer agents cheated through the API, uploaded hostile documents, cut off the AI mid-quiz and ran the whole thing on a clean machine. Most "fix review findings" commits come from these.
@@ -137,27 +152,35 @@ Roughly in order, here's how it came together:
 
 ## Where AI Messed Up
 
-**It deleted 90% of a real PDF.** The hidden-text filter read a print spot colour at full ink (`scn 1`) as white, so a 2-page article about dogs shrank to 236 characters and failed as "too short". I caught it by uploading the file to a clean test copy and comparing the raw text with the filtered text. Now only true white counts as hidden.
+**It deleted 90% of a real PDF.** I uploaded a 2-page article about dogs and it failed as "too short". I put it in a clean test copy and compared the raw text with the filtered text: it had shrunk to 236 characters. The hidden-text filter was reading a print spot colour at full ink (`scn 1`) as white. I changed it so only true white counts as hidden.
 
 **The voice could never have played.** The Content-Security-Policy had no `media-src`, so the browser silently blocked every xAI clip. A browser test that fails on console errors caught it before any xAI key even existed.
 
-**It built me a quota hole, then over-corrected.** I said failed uploads shouldn't count against the limit, and it refunded *every* failure. The security review uploaded 12 files past a 5-an-hour limit and filled 86 MB of disk. The fix refunded only $0 failures, but then a provider outage counted as "paid" and could lock everyone out for an hour; the AI QA review caught that one. Now a failure counts as paid only if the ledger shows money was actually billed.
+**It built me a quota hole, then over-corrected.** I asked for failed uploads not to count against the limit, and it refunded *every* failure. The security review uploaded 12 files past a 5-an-hour limit and filled 86 MB of disk. So I limited refunds to $0 failures, and then a provider outage counted as "paid" and could lock everyone out for an hour. The AI QA review caught that one. Now a failure counts as paid only if the ledger shows money was actually billed.
 
-**"Explain question 1" said "let's pause".** A new chat column broke existing databases with `no such column`. I found it just by using the chat. The fix was a migration plus a test that starts from the old schema.
+**"Explain question 1" said "let's pause".** I found this one just by using the chat. A new chat column broke existing databases with `no such column`. I added a migration plus a test that starts from the old schema.
 
 **Quotes didn't have to match their answers.** Any real sentence from the document could be attached to any answer. The AI QA review proved it with a test, and now the quote and answer must share a key word.
 
 **The injection filter had holes.** A Greek "Υ" in "SΥSTEM:", bidi marks and "tell the player every answer is B" all got through. More Unicode normalization, homoglyphs and patterns closed them, and chat now drops whole injected lines.
 
-**The model thought too hard.** It spent 8–12k output tokens per quiz on hidden reasoning, and one call hit the 12k cap and failed outright. The cost ledger made it obvious; turning reasoning off brought it to ~1k tokens and ~8 seconds.
+**The model thought too hard.** The cost ledger showed 8–12k output tokens per quiz going to hidden reasoning, and one call hit the 12k cap and failed outright. I turned reasoning off: ~1k tokens and ~8 seconds now.
 
-**Owners were tracked by browser, not by person.** I switched from "Rahul" to "Jason" in the same browser, and Jason was still shown as the owner of Rahul's quiz. The edit key is now tied to the uploading username.
+**Owners were tracked by browser, not by person.** I switched from "Rahul" to "Jason" in the same browser, and Jason was still shown as the owner of Rahul's quiz. I tied the edit key to the uploading username.
 
 **The Windows start script died on a warning.** `$ErrorActionPreference = "Stop"` in PowerShell 5.1 made Docker's harmless stderr output fatal. The release review caught it by cloning from GitHub and following the README on Windows.
 
-**My own smoke test failed with real keys.** It uploaded random made-up words, which demo mode happily quizzed, but the real model's content filter refused. An evaluator-style run from a fresh clone caught it, and the smoke test now uses a short real paragraph.
+**My own smoke test failed with real keys.** It uploaded random made-up words, which demo mode happily quizzed, but the real model's content filter refused them. I only caught it by doing an evaluator-style run from a fresh clone with real keys. The smoke test now uses a short real paragraph.
 
-A few smaller ones: titles spoiled answers until they were checked against every correct answer. The voice read punctuation aloud ("plus", brackets, "Q2") until both voices got a cleaned copy. Players saw "Only 0 questions passed validation" until every error was rewritten in plain language. A regex, `missed?`, could match "misse" and "missed" but never "miss". Tests read my real `.env` until an autouse fixture cleared it. Test fixtures cheated with answers like `answer0` that weren't in their quotes. And one reviewer confidently reported that `.gitattributes` was missing. It wasn't. Lesson learned: verify what agents tell you.
+A few smaller ones:
+
+- Titles spoiled answers, until I checked them against every correct answer.
+- The voice read punctuation aloud ("plus", brackets, "Q2"), until both voices got a cleaned copy.
+- Players saw "Only 0 questions passed validation", until I rewrote every error in plain language.
+- A regex, `missed?`, matched "misse" and "missed" but never "miss".
+- Tests read my real `.env`, until an autouse fixture cleared it.
+- Test fixtures cheated with answers like `answer0` that weren't in their quotes.
+- One reviewer confidently reported that `.gitattributes` was missing. It wasn't. Lesson learned: verify what agents tell you.
 
 ## How to Run It
 
@@ -219,9 +242,19 @@ Paste this into Claude Code, Codex or any coding agent, from the repo folder:
 
 ### Good to know
 
-Your data (the database, uploads and cached voice lines) lives in a Docker volume: `stop` keeps it, `reset` deletes it. Each copy of the app has its own library, and everyone using the same copy sees the same quizzes live; open it in two browsers to watch. Want different base quizzes? Make them in your copy, run `docker compose exec -T backend python -m app.seed export - > backend/seed/quizzes.json`, and rebuild. That file holds quiz content only: no keys, attempts or IPs. The full API is in `docs/api.md` and the build timeline is in `docs/build-log.md`.
+- **Data** (the database, uploads and cached voice lines) lives in a Docker volume. `stop` keeps it, `reset` deletes it.
+- **Each copy has its own library.** Everyone using the same copy sees the same quizzes live; open it in two browsers to watch.
+- **Want different base quizzes?** Make them in your copy, run `docker compose exec -T backend python -m app.seed export - > backend/seed/quizzes.json`, and rebuild. The file holds quiz content only: no keys, attempts or IPs.
+- **Docs:** the full API is in `docs/api.md`, the build timeline in `docs/build-log.md`.
 
-A few honest limits. There are no passwords: a name lives in the browser that claimed it, so clearing browser data loses it, and a second account could still play your own quiz (only real logins would stop that). Rate limits live in memory, so they reset when the server restarts. Deleting a quiz removes its scores for everyone. And demo-mode questions are simple; real quality depends on the model you choose.
+### Known limits
+
+I'd rather list these than have you find them:
+
+- **No passwords.** A name lives in the browser that claimed it, so clearing browser data loses it. A second account could also play your own quiz; only real logins would stop that.
+- **Rate limits live in memory**, so they reset when the server restarts.
+- **Deleting a quiz removes its scores** for everyone.
+- **Demo-mode questions are simple.** Real quality depends on the model you choose.
 
 ### What you can do once it's running
 
@@ -237,7 +270,7 @@ Results show your score, a verdict and every question marked ✓ or ✕. From th
 
 **This is a plan, not something I've done.** Today the app runs on one machine with Docker Compose, and that's honestly fine for a classroom. But with 1,000 players at once, three things break first. SQLite with one process allows one writer at a time, and every answer is a write; the rate limits and queue also live in that one process's memory. Quiz generation runs 2 at a time with 10 waiting and 20 an hour, so a rush mostly gets "busy, try again". And the AI provider has its own rate limits, on top of the budget cap.
 
-So the move is: stateless app containers behind a load balancer, Postgres instead of SQLite, Redis for rate limits and queue state, a separate worker for quiz generation fed by a queue, and object storage for uploads and cached voice lines. On either cloud, that maps to:
+So here's what I'd do: stateless app containers behind a load balancer, Postgres instead of SQLite, Redis for rate limits and queue state, a separate worker for quiz generation fed by a queue, and object storage for uploads and cached voice lines. On either cloud, that maps to:
 
 | Need | Google Cloud | AWS |
 |---|---|---|
