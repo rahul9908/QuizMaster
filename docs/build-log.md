@@ -395,3 +395,7 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - AI mistake caught: a test streamed `/api/events` through the in-process test client, which can't close the stream, so the suite hung; the stream is now checked over real HTTP instead.
 - Verified: 257 backend tests; real-time browser test; live/History/chat suites.
 
+## 2026-11-21T00:21Z - main session: header with a profile menu
+- User: clicking the username signed out immediately; apps show a profile menu. Added a header bar on every page: the demo-mode badge on the left (when no AI key is set) and the account control on the right (avatar initial + name). It opens a menu with the player's correct answers, quizzes played and overall rank, "My history", and "Sign out" (only from the menu). Escape or a click outside closes it. The old sign-out-on-click button in the sidebar is gone; navigation and notifications stay there.
+- Verified: mocked browser test at desktop and phone width (menu opens without signing out, stats, My history, Escape, Sign out, no horizontal scroll, no console errors).
+

@@ -5,6 +5,7 @@ import Play from './Play.jsx';
 import Edit from './Edit.jsx';
 import Bell from './Bell.jsx';
 import QuizChat from './Chat.jsx';
+import ProfileMenu from './Profile.jsx';
 import { QuizPage } from './Library.jsx';
 import Ico, { BrandMark } from './icons.jsx';
 import { Btn, ScreenGlow, Skel, Tip, ToastHost, useLive, LiveDot } from './ui.jsx';
@@ -125,15 +126,18 @@ export default function App() {
             <button type="button" onClick={() => go('me')} aria-current={view.name === 'me' ? 'page' : undefined}><Ico n="history" />History</button>
             <div className="side-foot">
               <Bell viewKey={view.name} onEdit={(quizId) => setView({ name: 'edit', quizId })} onBoard={(quizId) => setView({ name: 'leaderboard', quizId })} />
-              <span className="who">
-                <button type="button" className="link" onClick={logout} aria-label={`Signed in as ${user} — switch user`} title={`Signed in as ${user} — switch user`}><Ico n="user" /><span className="whoname">{user}</span></button>
-              </span>
             </div>
           </nav>
         )}
       </aside>
       <div className="content">
-        {health?.ai_mode === 'stub' && <p className="notice">Demo mode (no AI key)</p>}
+        {user && (
+          <header className="topbar">
+            {health?.ai_mode === 'stub' ? <span className="mode-pill" title="No AI key is set: quizzes are built by simple rules">Demo mode</span> : <span />}
+            <ProfileMenu user={user} onHistory={() => go('me')} onSignOut={logout} />
+          </header>
+        )}
+        {!user && health?.ai_mode === 'stub' && <p className="notice">Demo mode (no AI key)</p>}
         {healthErr && <p className="error" role="alert">Server check failed: {errorText(healthErr)}</p>}
         <main>{body}</main>
       </div>
