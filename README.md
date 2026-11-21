@@ -4,33 +4,6 @@ Upload a PDF or text file and a quizmaster turns it into a 5–10 question multi
 
 There are three quizmasters: **The Archivist** (a theatrical librarian), **Captain Quizbeard** (a pirate quiz-show host) and **Professor Deadpan** (a lecturer who has seen it all and is impressed by none of it). They're original SVG characters animated with CSS, with seven moods: idle, thinking, happy, excited, sad, proud and disappointed. They react to every answer and talk. The persona only changes how they talk to you; the questions, options and hints are the same for everyone.
 
-## What it does
-
-**For players**
-- **Username, no password.** The browser that claims a name keeps a secret key for it. Capitals are kept for display ("Rahul") but names compare without case, so nobody can register "RAHUL" and pose as you. One browser can hold several names.
-- **Library.** Every quiz on this copy, with filters for All, My quizzes and Shared. It updates live.
-- **Playing.** Pick your quizmaster, then answer one question at a time. Before you answer you see where the question comes from (page or line range). After you lock in, you see the full quote, and the quizmaster reacts.
-- **Hints.** Up to 3 per player per quiz. They nudge you without giving the answer away.
-- **Results.** Your score, the quizmaster's verdict, and every question marked ✓ or ✕.
-- **Chat after a quiz.** Ask about the document or tap any question for an explanation. Answers come only from the document. Off-topic questions get an in-character nudge, without calling the AI. You can type or use the mic (your browser's speech recognition).
-- **History.** Reopen any past attempt with its chat and your rank on that quiz ("Your rank: #3 of 12").
-- **Leaderboards.** One per quiz, plus an overall one (total correct answers). Only your **first** attempt at a quiz counts. Later attempts are practice: shown in History, not ranked, no hints.
-- **Profile menu.** Your quizzes played and your rank, My history, and Sign out.
-
-**For the person who uploaded a quiz** (the owner)
-- **Owner key.** The uploader gets a secret edit key, tied to the username that uploaded it, so another name on the same browser isn't the owner.
-- **Editing.** Regenerate the whole quiz, regenerate one question, or edit a question by hand. A hand-edited question must quote text that's really in the document.
-- **Hints setting.** Choose 0 to 3 hints per quiz.
-- **Stats.** Attempts, average score, hardest questions, hint use and cost.
-- **Retry.** Retry a quiz that didn't finish. Other players can tap "Ask owner to retry", and the owner gets a notification.
-- **Delete.** Delete the quiz, including one that failed, from the red trash icon. It's removed for everyone, scores included. Its AI cost stays in the budget ledger.
-- **Notifications.** The bell shows quiz ready, quiz failed, retry requests, and someone finishing your quiz.
-- **Your own attempts never rank** on your quiz.
-
-**For everyone**
-- **Cost page.** What every quiz cost: model, AI calls, failed calls, tokens in and out, and money spent against each provider's budget.
-- **Base quizzes.** A fresh install opens with two quizzes already in the library: Basic Biology and Unit 3 Space Science.
-
 ## Tech Stack
 
 - **FastAPI (Python 3.12)** runs the backend as one uvicorn process. It's small, typed and quick to build.
@@ -244,6 +217,33 @@ docker compose run --rm --no-deps backend python -m pytest -q    # tests
 - **A second account** could play and rank on its own creator's quiz. Only real logins would stop that.
 - **Deleting a quiz** removes its scores for everyone.
 - **Demo mode** questions are simple. Real quiz quality depends on the model you pick.
+
+### What you can do once it's running
+
+#### For players
+- **Username, no password.** The browser that claims a name keeps a secret key for it. Capitals are kept for display ("Rahul") but names compare without case, so nobody can register "RAHUL" and pose as you. One browser can hold several names.
+- **Library.** Every quiz on this copy, with filters for All, My quizzes and Shared. It updates live.
+- **Playing.** Pick your quizmaster, then answer one question at a time. Before you answer you see where the question comes from (page or line range). After you lock in, you see the full quote, and the quizmaster reacts.
+- **Hints.** Up to 3 per player per quiz. They nudge you without giving the answer away.
+- **Results.** Your score, the quizmaster's verdict, and every question marked ✓ or ✕.
+- **Chat after a quiz.** Ask about the document or tap any question for an explanation. Answers come only from the document. Off-topic questions get an in-character nudge, without calling the AI. You can type or use the mic (your browser's speech recognition).
+- **History.** Reopen any past attempt with its chat and your rank on that quiz ("Your rank: #3 of 12").
+- **Leaderboards.** One per quiz, plus an overall one (total correct answers). Only your **first** attempt at a quiz counts. Later attempts are practice: shown in History, not ranked, no hints.
+- **Profile menu.** Your quizzes played and your rank, My history, and Sign out.
+
+#### For the person who uploaded a quiz** (the owner)
+- **Owner key.** The uploader gets a secret edit key, tied to the username that uploaded it, so another name on the same browser isn't the owner.
+- **Editing.** Regenerate the whole quiz, regenerate one question, or edit a question by hand. A hand-edited question must quote text that's really in the document.
+- **Hints setting.** Choose 0 to 3 hints per quiz.
+- **Stats.** Attempts, average score, hardest questions, hint use and cost.
+- **Retry.** Retry a quiz that didn't finish. Other players can tap "Ask owner to retry", and the owner gets a notification.
+- **Delete.** Delete the quiz, including one that failed, from the red trash icon. It's removed for everyone, scores included. Its AI cost stays in the budget ledger.
+- **Notifications.** The bell shows quiz ready, quiz failed, retry requests, and someone finishing your quiz.
+- **Your own attempts never rank** on your quiz.
+
+#### For everyone
+- **Cost page.** What every quiz cost: model, AI calls, failed calls, tokens in and out, and money spent against each provider's budget.
+- **Base quizzes.** A fresh install opens with two quizzes already in the library: Basic Biology and Unit 3 Space Science.
 
 ## How I'd Deploy It
 
