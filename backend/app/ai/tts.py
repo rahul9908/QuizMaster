@@ -50,9 +50,21 @@ def voice_for(persona: str) -> str:
     return os.environ.get(f"XAI_VOICE_{persona.upper()}", "").strip() or VOICES.get(persona, "eve")
 
 
+def speakable(text: str) -> str:
+    """What the voice should say: "(page 4)" -> "on page 4", "Q2" -> "question 2", "lines 3-5" -> "lines 3 to 5",
+    and brackets, quote marks and symbols dropped, so they are not read out literally."""
+    t = re.sub(r"\((pages?|lines?)\s+([^)]*)\)", r" on \1 \2", text, flags=re.I)
+    t = re.sub(r"\b(\d+)\s*[-\u2013]\s*\1\b", r"\1", t)                  # "2-2" -> "2"
+    t = re.sub(r"\b(\d+)\s*[-\u2013]\s*(\d+)\b", r"\1 to \2", t)          # "3-5" -> "3 to 5"
+    t = re.sub(r"\bQ(\d+)\b", r"question \1", t)
+    t = re.sub(r"[()\[\]{}\"\u201c\u201d\u2018\u2019*#_|<>+=~^`\\/]", " ", t)
+    t = re.sub(r"\s+([,.;:!?])", r"\1", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
 def speak(quiz_id: str, persona: str, text: str, mood: str = "") -> bytes:
     """MP3 bytes for one quizmaster line. Cached per (voice, styled text)."""
-    text = re.sub(r"\s+", " ", text).strip()[:MAX_CHARS]
+    text = speakable(text)[:MAX_CHARS]
     if not text:
         raise VoiceUnavailable("empty")
     speed, wrap = STYLE.get(persona, (1.0, "{t}"))

@@ -21,6 +21,20 @@ const BROWSER = {
   deadpan: { pitch: 0.9, rate: 0.9, names: ['Christopher', 'Andrew', 'Eric', 'Mark', 'Fred', 'Alex'] },
 };
 
+// What the voice should say: "(page 4)" -> "on page 4", "Q2" -> "question 2", "lines 3-5" -> "lines 3 to 5", and
+// brackets, quote marks and symbols dropped so they are not read out. The text on screen is unchanged.
+export function speakable(text) {
+  return String(text || '')
+    .replace(/\((pages?|lines?)\s+([^)]*)\)/gi, ' on $1 $2')
+    .replace(/\b(\d+)\s*[-\u2013]\s*\1\b/g, '$1')
+    .replace(/\b(\d+)\s*[-\u2013]\s*(\d+)\b/g, '$1 to $2')
+    .replace(/\bQ(\d+)\b/g, 'question $1')
+    .replace(/[()[\]{}"\u201c\u201d\u2018\u2019*#_|<>+=~^`\\/]/g, ' ')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function browserVoice(names) {
   const en = synth.getVoices().filter((v) => /^en/i.test(v.lang));
   for (const n of names) {
@@ -72,7 +86,7 @@ export function useVoice(attemptId, persona) {
   // Browser voice: its audio can't be measured, so the mouth moves at a syllable-like rhythm.
   function sayInBrowser(text, mood) {
     const s = BROWSER[persona] || BROWSER.deadpan;
-    const u = new SpeechSynthesisUtterance(text);
+    const u = new SpeechSynthesisUtterance(speakable(text));
     u.voice = browserVoice(s.names);
     u.lang = u.voice?.lang || 'en-US';
     u.pitch = s.pitch + (mood === 'happy' ? 0.1 : mood === 'sad' ? -0.08 : 0);

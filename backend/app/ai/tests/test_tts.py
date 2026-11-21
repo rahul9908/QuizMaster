@@ -95,3 +95,11 @@ def test_overlong_text_is_trimmed(monkeypatch):
     mock(monkeypatch, calls=calls)
     ai.speak("q1", "quizbeard", "x" * 5000)
     assert len(calls[0].read()) < 1000
+
+
+
+def test_symbols_are_not_read_aloud():
+    from app.ai.tts import speakable
+    assert speakable("You missed Q2 (page 4) and Q5 (lines 3-5).") == "You missed question 2 on page 4 and question 5 on lines 3 to 5."
+    assert speakable('The document says (lines 1-1): \u201cCells divide.\u201d') == "The document says on lines 1: Cells divide."
+    assert speakable("Rank #2 of 50+ [chuckle]* _ok_") == "Rank 2 of 50 chuckle ok"

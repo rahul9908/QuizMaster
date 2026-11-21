@@ -46,7 +46,6 @@ export default function ProfileMenu({ user, onHistory, onSignOut }) {
             </div>
           </div>
           <dl className="profile-stats">
-            <div><dt>Correct</dt><dd>{stats ? stats.correct : '–'}</dd></div>
             <div><dt>Quizzes</dt><dd>{stats ? stats.played : '–'}</dd></div>
             <div><dt>Rank</dt><dd>{stats ? (stats.rank ? `#${stats.rank}` : '–') : '–'}</dd></div>
           </dl>

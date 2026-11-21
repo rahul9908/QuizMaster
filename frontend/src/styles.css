@@ -499,7 +499,7 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
 .profile-head { display: flex; align-items: center; gap: var(--s3); padding: var(--s1) var(--s1) var(--s3); border-bottom: 1px solid var(--line); }
 .profile-head strong { display: block; font-size: var(--t3); }
 .profile-head small { color: var(--muted); }
-.profile-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s2); margin: var(--s2) 0; padding: 0 var(--s1); }
+.profile-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--s2); margin: var(--s2) 0; padding: 0 var(--s1); }
 .profile-stats div { display: grid; gap: 2px; text-align: center; padding: var(--s2) 0; background: var(--surface); border-radius: 8px; }
 .profile-stats dt { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .profile-stats dd { margin: 0; font-size: var(--t4); font-weight: 600; font-variant-numeric: tabular-nums; }

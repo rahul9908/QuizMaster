@@ -408,3 +408,8 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - The limits were only in a tooltip. The drop zone now says "PDF or TXT · up to 10 MB · PDFs up to 300 pages", and a chosen file shows "2.3 MB of 10 MB max". `/api/health` reports `upload_max_mb` and `max_pdf_pages` from the server's settings, so the text and the browser-side size check follow `UPLOAD_MAX_MB` / `MAX_PDF_PAGES` instead of a hard-coded 10 MB.
 - Verified: 259 tests (new: limits follow the settings); browser check of the empty, chosen and too-big states.
 
+## 2026-11-21T03:13Z - main session: the voice no longer reads symbols; leaner profile menu
+- User: the voice read brackets, "+" and similar literally. Both voice paths (browser speech and xAI) now speak a cleaned copy of the text: "(page 4)" becomes "on page 4", "Q2" becomes "question 2", "lines 3-5" becomes "lines 3 to 5" (and "2-2" just "2"), and brackets, quote marks and symbols are dropped. The text on screen is unchanged. Test added for the rules.
+- Profile menu shows Quizzes and Rank only (Correct removed, as asked).
+- Verified: 260 tests; profile, voice and chat browser suites.
+
