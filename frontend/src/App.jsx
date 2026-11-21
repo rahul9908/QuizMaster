@@ -58,7 +58,7 @@ export default function App() {
   useEffect(() => {
     const stored = localStorage.getItem(USER_KEY);
     if (!stored) return;
-    api('/players', { method: 'POST', body: { username: stored } })
+    api('/players', { method: 'POST', body: { username: stored }, player: stored })
       .then((p) => login(p.username), setRestoreErr)
       .finally(() => setChecking(false));
   }, []);
@@ -166,7 +166,7 @@ function Login({ onLogin, initialError }) {
     setBusy(true);
     setErr(null);
     try {
-      const p = await api('/players', { method: 'POST', body: { username: name } });
+      const p = await api('/players', { method: 'POST', body: { username: name }, player: name });
       onLogin(p.username);
     } catch (e2) {
       setErr(e2);

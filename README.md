@@ -65,7 +65,7 @@ Every setting is listed and explained in `.env.example`. The API contract is in 
 - **FastAPI + SQLite + React, two containers.** SQLite in WAL mode with transactions for every check-then-write (scores, hints, budget), one backend process so the rate limiter and generation queue stay simple. Enough for a demo and easy to reason about.
 - **Questions and hints are generated up front, at upload.** Play costs no AI and survives a provider outage.
 - **Persona lines come from a handwritten set by default** (`PERSONA_LINES=fixed`). The AI only writes the questions, and each voice line is synthesized once and cached forever. AI-written lines per quiz are one setting away (`PERSONA_LINES=ai`).
-- **No accounts or passwords**, as the brief says: a username, a secret per-attempt token, and a secret edit key for the uploader.
+- **No passwords**, as the brief says, but names can't be impersonated: the browser that claims a username keeps a secret key for it (one browser can hold several names), each attempt has a secret token, and the uploader holds a secret edit key.
 - **Unlimited attempts, but only the first counts.** The correct answer is shown after each question (so players learn), which would make any replay perfect. So only a player's first attempt at a quiz is ranked and gets the hints (at most 3); later attempts are practice.
 - **Voice is optional**: xAI when a key is set, otherwise the browser's voice and speech recognition, free.
 - **Cut:** accounts and assignments, deleting quizzes, near-duplicate document detection, a hands-free voice conversation mode (built, then removed to keep scope tight), chat answers across languages (a question in another language than the document gets a "read the document" nudge), and horizontal scaling (see below).

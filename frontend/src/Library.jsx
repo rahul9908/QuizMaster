@@ -164,7 +164,7 @@ function Failed({ quiz, user, onRetried, onShow }) {
     setBusy(true);
     setErr(null);
     try {
-      const r = await api(`/quizzes/${quiz.id}/retry-requests`, { method: 'POST', body: { username: user } });
+      const r = await api(`/quizzes/${quiz.id}/retry-requests`, { method: 'POST', body: { username: user }, player: user });
       setAsked(r.already ? 'already' : 'sent');
     } catch (e) {
       setErr(e);
@@ -256,7 +256,7 @@ function Upload({ user, onUploaded, health, onShow, onEdit }) {
     setErr(null);
     setDup(null);
     try {
-      const r = await api('/quizzes', { method: 'POST', form });
+      const r = await api('/quizzes', { method: 'POST', form, player: user });
       saveEditKey(r.id, r.edit_key);
       toast(`Uploaded ${file.name}. Processing...`);
       setFile(null);
@@ -402,6 +402,7 @@ function Start({ quiz, user, onPlay, onCancel }) {
         method: 'POST',
         body: { username: user, quizmaster_id: choice },
         editKey: getEditKey(quiz.id) || undefined,
+        player: user,
       });
       localStorage.setItem(QM_KEY, choice);
       saveAttempt(a.attempt_id, a.attempt_token, user, quiz.id);

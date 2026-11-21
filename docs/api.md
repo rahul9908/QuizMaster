@@ -47,6 +47,7 @@ Every non-2xx response, including validation errors and unhandled exceptions, ha
 | 409 | `DUPLICATE_DOCUMENT` | Upload of a file already in the library (same bytes). `details`: `quiz_id`, `title`, `status` of that quiz (its original when it is itself a refused copy). Nothing is generated |
 | 429 | `RATE_LIMITED` | Limit hit. `details.limit`: `uploads`, `uploads_daily` (per client IP), `ai_jobs` (all clients together), `players`, `attempt_starts`, `regenerations` (per quiz), `regenerations_ip`, `regenerations_daily` (per client IP), `retry_requests`, `notifications`, `speech`, `chat_attempt` (this attempt's chat questions are used up; `details.reply` is the quizmaster's line to show), `chat` (per client IP), `chat_global` (all clients) |
 | 429 | `GENERATION_QUEUE_FULL` | Too many quizzes generating/queued |
+| 409 | `USERNAME_TAKEN` | The username was claimed by another browser (missing or wrong `X-Player-Key`) |
 | 409 | `ATTEMPT_NOT_FINISHED` | Chat with the quizmaster opens only after the attempt is finished |
 | 429 | `TOO_MANY_IN_PROGRESS` | This client IP already has `GENERATIONS_PER_IP` jobs generating or waiting |
 | 500 | `INTERNAL_ERROR` | Anything unexpected (logged server-side, generic message) |
@@ -162,6 +163,8 @@ Request `{ "username": "  Rahul_01 " }`
 ```
 Errors: 422 `INVALID_USERNAME`, 422 `VALIDATION_ERROR`, 429 `RATE_LIMITED`.
 
+
+**Username lock (no passwords).** A new name returns `201` with a one-time `player_key`; the browser keeps it. Signing back in sends it as `X-Player-Key` (`200`). The same header is required to start an attempt, upload as that name, or ask the owner to retry; a missing or wrong key on a claimed name is `409 USERNAME_TAKEN`. Names created before keys existed are claimed (`200` with a new `player_key`) by the next browser that uses them. One browser can hold keys for several names.
 ### GET /api/players/{username}
 `{username}` is normalized server-side before lookup.
 ```json

@@ -651,8 +651,11 @@ def test_hints_per_attempt_setting(client):
 
 def test_upload_owner_username(client):
     assert client.post("/api/players", json={"username": "rahul"}).status_code == 201
-    r = client.post("/api/quizzes", data={"username": "  RAHUL "},
-                    files={"file": ("a.txt", b"Some plain text.\nMore text.\n", "text/plain")})
+    files = {"file": ("a.txt", b"Some plain text.\nMore text.\n", "text/plain")}
+    r = client.post("/api/quizzes", data={"username": "  RAHUL "}, files=files)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "USERNAME_TAKEN"  # only rahul's browser may
+    r = client.post("/api/quizzes", data={"username": "  RAHUL "}, files=files,
+                    headers={"X-Player-Key": client.player_keys["rahul"]})
     assert r.status_code == 202, r.text
     qid = r.json()["id"]
     assert client.get(f"/api/quizzes/{qid}").json()["owner_username"] == "rahul"
@@ -735,3 +738,29 @@ def test_up_to_three_hints_per_player_per_quiz(client):
     q = second["questions"][0]["id"]
     r = client.post(f"/api/attempts/{second['attempt_id']}/questions/{q}/hint", headers={"X-Attempt-Token": second["attempt_token"]})
     assert r.status_code == 409
+
+
+
+def test_username_lock_without_passwords(make_client):
+    """No passwords (the brief says skip them): the browser that claims a name holds a secret key, and only it can
+    sign in, play, upload or ask as that name. Names from before keys existed are claimed by the next browser."""
+    import sqlite3
+    c = make_client()
+    r = c.post("/api/players", json={"username": "maya"})
+    assert r.status_code == 201 and r.json()["player_key"]
+    key = r.json()["player_key"]
+    other = {"X-Player-Key": "someone-elses-guess"}
+    r = c.post("/api/players", json={"username": "maya"}, headers=other)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "USERNAME_TAKEN"
+    assert c.post("/api/players", json={"username": "maya"}, headers={"X-Player-Key": key}).status_code == 200
+    qid = ready_quiz(c)
+    r = c.post(f"/api/quizzes/{qid}/attempts", json={"username": "maya"}, headers=other)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "USERNAME_TAKEN"   # no impersonated first attempt
+    assert c.post(f"/api/quizzes/{qid}/attempts", json={"username": "maya"}).status_code == 201  # maya's browser
+    db = sqlite3.connect(c.app.state.settings.db_path)
+    db.execute("INSERT INTO players (username, created_at) VALUES ('oldtimer', '2026-01-01T00:00:00Z')")
+    db.commit()
+    db.close()
+    r = c.post("/api/players", json={"username": "oldtimer"}, headers={"X-Player-Key": "x"})
+    assert r.status_code == 200 and r.json()["player_key"]   # claimed by the next browser
+    assert c.post("/api/players", json={"username": "oldtimer"}, headers={"X-Player-Key": "x"}).status_code == 409

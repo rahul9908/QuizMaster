@@ -11,7 +11,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function api(path, { method = 'GET', body, token, form, editKey } = {}) {
+export async function api(path, { method = 'GET', body, token, form, editKey, player } = {}) {
   const headers = {};
   let payload;
   if (form) payload = form;
@@ -21,6 +21,8 @@ export async function api(path, { method = 'GET', body, token, form, editKey } =
   }
   if (token) headers['X-Attempt-Token'] = token;
   if (editKey) headers['X-Edit-Key'] = editKey;
+  const playerKey = player && getPlayerKey(player);
+  if (playerKey) headers['X-Player-Key'] = playerKey;
   let res;
   try {
     res = await fetch(BASE + path, { method, headers, body: payload });
@@ -40,6 +42,7 @@ export async function api(path, { method = 'GET', body, token, form, editKey } =
     if (!code) code = res.status === 413 ? 'FILE_TOO_LARGE' : res.status >= 500 ? 'UPSTREAM' : 'HTTP';
     throw new ApiError(res.status, code, e.message, e.details, retry);
   }
+  if (path === '/players' && method === 'POST' && data?.player_key) savePlayerKey(data.username, data.player_key);
   return data;
 }
 
@@ -73,6 +76,7 @@ export function errorText(err) {
     case 'FILE_REJECTED': return FILE_REASONS[d.reason] || 'That file was rejected.';
     case 'BAD_REQUEST': return 'The request could not be read. Please try again.';
     case 'NOT_FOUND': return 'Not found.';
+    case 'USERNAME_TAKEN': return 'That username belongs to another player. Pick a different one.';
     case 'PLAYER_NOT_FOUND': return 'No player with that username. Pick your username again.';
     case 'QUIZ_NOT_FOUND': return 'That quiz no longer exists.';
     case 'ATTEMPT_NOT_FOUND': return 'This attempt could not be found, or this browser does not hold its token.';
@@ -121,6 +125,12 @@ export function errorText(err) {
     default: return err.message || `Request failed (HTTP ${err.status}).`;
   }
 }
+
+// Player keys: the browser that claims a username keeps its secret key (no passwords), one per name, so a
+// player can switch between their own names here; nobody else can play as them. Kept on sign-out.
+const PK = 'qm_player_key:';
+export const getPlayerKey = (name) => { try { return localStorage.getItem(PK + String(name).trim().toLowerCase()); } catch { return null; } };
+export const savePlayerKey = (name, key) => { try { localStorage.setItem(PK + String(name).trim().toLowerCase(), key); } catch { /* ignore */ } };
 
 // Edit keys (quiz owner): localStorage key per quiz id. Lost with browser data; the server cannot recover it.
 export const saveEditKey = (quizId, key) => localStorage.setItem('qm_editkey:' + quizId, key);

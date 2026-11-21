@@ -341,6 +341,7 @@ class PlayerIn(BaseModel):
 class PlayerOut(BaseModel):
     username: str
     created_at: str
+    player_key: Optional[str] = None  # returned once, when this browser claims the name
 
 
 class PlayerAttempt(BaseModel):
@@ -639,17 +640,51 @@ def quizmasters():
     return {"quizmasters": ai.PERSONAS, "default": ai.DEFAULT_PERSONA}
 
 
+PlayerKey = Header(default=None, alias="X-Player-Key")
+
+
+def name_taken() -> ApiError:
+    return ApiError(409, "USERNAME_TAKEN", "That username belongs to another player. Pick a different one.")
+
+
+def require_player(conn, name: str, key: Optional[str]):
+    """The player row, if this request may act as `name`: the name was claimed with this key, or it was made
+    before names had keys. Usernames have no passwords (the brief says to skip them); the browser that
+    claims a name holds a secret key instead, so no one else can play, upload or ask as that name."""
+    row = conn.execute("SELECT id, key_hash FROM players WHERE username=?", (name,)).fetchone()
+    if not row:
+        raise ApiError(404, "PLAYER_NOT_FOUND", "No player with that username.")
+    if row["key_hash"] is not None and not key_matches(row["key_hash"], key):
+        raise name_taken()
+    return row
+
+
 @api.post("/players", response_model=PlayerOut, status_code=201)
-def create_player(body: PlayerIn, request: Request, conn=Depends(get_db)):
+def create_player(body: PlayerIn, request: Request, conn=Depends(get_db), key: Optional[str] = PlayerKey):
+    """Claim a username (201, with a new `player_key`) or sign back in with it (200, the stored key must match).
+    A name from before keys existed is claimed by the next browser that uses it."""
     name = normalize_username(body.username)
-    row = conn.execute("SELECT username, created_at FROM players WHERE username=?", (name,)).fetchone()
-    if row:
-        return JSONResponse(dict(row), status_code=200)
+    row = conn.execute("SELECT username, created_at, key_hash FROM players WHERE username=?", (name,)).fetchone()
+    if row and row["key_hash"] is not None:
+        if not key_matches(row["key_hash"], key):
+            raise name_taken()
+        return JSONResponse({"username": row["username"], "created_at": row["created_at"]}, status_code=200)
+    new_key = secrets.token_urlsafe(32)
+    if row:  # made before names had keys: this browser claims it
+        claimed = conn.execute("UPDATE players SET key_hash=? WHERE username=? AND key_hash IS NULL",
+                               (hash_token(new_key), name)).rowcount == 1
+        if not claimed:
+            raise name_taken()
+        return JSONResponse({"username": row["username"], "created_at": row["created_at"], "player_key": new_key},
+                            status_code=200)
     s: Settings = request.app.state.settings
     request.app.state.limiter.hit(f"player:{client_ip(request)}", *s.player_create_rate, "players")
-    conn.execute("INSERT OR IGNORE INTO players (username, created_at) VALUES (?, ?)", (name, db.now()))
+    created = conn.execute("INSERT OR IGNORE INTO players (username, created_at, key_hash) VALUES (?, ?, ?)",
+                           (name, db.now(), hash_token(new_key))).rowcount == 1
+    if not created:  # someone claimed it a moment ago
+        raise name_taken()
     row = conn.execute("SELECT username, created_at FROM players WHERE username=?", (name,)).fetchone()
-    return dict(row)
+    return {**dict(row), "player_key": new_key}
 
 
 ATTEMPT_ROWS = (
@@ -769,12 +804,11 @@ async def _receive_upload(request: Request, s: Settings):
                        {"fields": [{"field": "file", "issue": "required"}]})
     owner = None
     raw_owner = form.get("username")
-    if isinstance(raw_owner, str):  # optional; must be an existing player
+    if isinstance(raw_owner, str):  # optional; must be this browser's own player
         owner = normalize_username(raw_owner)
         conn = db.connect(s.db_path)
         try:
-            if not conn.execute("SELECT 1 FROM players WHERE username=?", (owner,)).fetchone():
-                raise ApiError(404, "PLAYER_NOT_FOUND", "No player with that username.")
+            require_player(conn, owner, request.headers.get("x-player-key"))
         finally:
             conn.close()
     ext = upload.filename.rsplit(".", 1)[-1].lower() if "." in upload.filename else ""
@@ -820,7 +854,7 @@ def get_quiz(quiz_id: str, conn=Depends(get_db)):
 
 @api.post("/quizzes/{quiz_id}/attempts", response_model=AttemptStartOut, status_code=201)
 def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(get_db),
-                  edit_key: Optional[str] = EditKey):
+                  edit_key: Optional[str] = EditKey, player_key: Optional[str] = PlayerKey):
     s: Settings = request.app.state.settings
     ai = require_ai()
     persona_id = body.quizmaster_id or ai.DEFAULT_PERSONA
@@ -833,9 +867,7 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
     token = secrets.token_urlsafe(32)
     attempt_id = new_id("a")
     with db.tx(conn):  # BEGIN IMMEDIATE: number allocation and question snapshot can't race a swap
-        player = conn.execute("SELECT id FROM players WHERE username=?", (name,)).fetchone()
-        if not player:
-            raise ApiError(404, "PLAYER_NOT_FOUND", "No player with that username.")
+        player = require_player(conn, name, player_key)
         quiz = conn.execute("SELECT status, version, edit_key_hash, hints_per_attempt FROM quizzes WHERE id=?",
                             (quiz_id,)).fetchone()
         if not quiz:
@@ -1194,13 +1226,13 @@ def retry_quiz(quiz_id: str, request: Request, conn=Depends(get_db), key: Option
 
 
 @api.post("/quizzes/{quiz_id}/retry-requests", response_model=RetryRequestOut)
-def request_retry(quiz_id: str, body: PlayerIn, request: Request, conn=Depends(get_db)):
+def request_retry(quiz_id: str, body: PlayerIn, request: Request, conn=Depends(get_db),
+                  player_key: Optional[str] = PlayerKey):
     name = normalize_username(body.username)
     request.app.state.limiter.hit(f"retryreq:{client_ip(request)}", *request.app.state.settings.retry_request_rate,
                                   "retry_requests")
     with db.tx(conn):
-        if not conn.execute("SELECT 1 FROM players WHERE username=?", (name,)).fetchone():
-            raise ApiError(404, "PLAYER_NOT_FOUND", "No player with that username.")
+        require_player(conn, name, player_key)
         quiz = conn.execute(QUIZ_SELECT + " WHERE q.id=?", (quiz_id,)).fetchone()
         if not quiz:
             raise ApiError(404, "QUIZ_NOT_FOUND", "Quiz not found.")

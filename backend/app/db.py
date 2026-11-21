@@ -45,7 +45,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS players (
     id          INTEGER PRIMARY KEY,
     username    TEXT NOT NULL UNIQUE,
-    created_at  TEXT NOT NULL
+    created_at  TEXT NOT NULL,
+    key_hash    TEXT                    -- the browser that claimed the name holds the key; NULL = not claimed yet
 );
 CREATE TABLE IF NOT EXISTS quizzes (
     id              TEXT PRIMARY KEY,
@@ -202,6 +203,8 @@ def _migrate(conn, default_hints: int) -> None:
                 "FROM attempts a JOIN quizzes q ON q.id = a.quiz_id")
             conn.execute("DROP TABLE attempts")
             conn.execute("ALTER TABLE attempts_new RENAME TO attempts")
+        if _cols(conn, "players") and "key_hash" not in _cols(conn, "players"):
+            conn.execute("ALTER TABLE players ADD COLUMN key_hash TEXT")
         # First chat version: no `counted` column and no 'pending' kind. Rebuild it (SQLite can't change a CHECK).
         if _cols(conn, "chat_messages") and "counted" not in _cols(conn, "chat_messages"):
             conn.execute("ALTER TABLE chat_messages RENAME TO chat_messages_old")

@@ -137,6 +137,36 @@ def fake_ai(monkeypatch):
     return fake
 
 
+
+def _remember_player_keys(c):
+    """Act like the browser: keep each username's key when the server hands it out, send it back on requests
+    made as that name (sign in, start an attempt, ask the owner to retry). Tests that want to act as someone
+    else pass their own X-Player-Key header."""
+    import json
+    keys = {}
+
+    def add_key(req):
+        if req.method != "POST" or "x-player-key" in req.headers:
+            return
+        p = req.url.path
+        if p == "/api/players" or p.endswith(("/attempts", "/retry-requests")):
+            try:
+                name = json.loads(req.content or b"{}").get("username")
+            except (ValueError, AttributeError):
+                return
+            if isinstance(name, str) and name.strip().lower() in keys:
+                req.headers["X-Player-Key"] = keys[name.strip().lower()]
+
+    def save_key(resp):
+        if resp.request.url.path == "/api/players" and resp.status_code in (200, 201):
+            resp.read()
+            d = resp.json()
+            if d.get("player_key"):
+                keys[d["username"]] = d["player_key"]
+
+    c.event_hooks = {"request": [add_key], "response": [save_key]}
+    c.player_keys = keys
+
 @pytest.fixture
 def make_client(tmp_path, monkeypatch, fake_ai):
     """make_client(ENV_VAR=value, ...) -> started TestClient with fresh DB."""
@@ -150,6 +180,7 @@ def make_client(tmp_path, monkeypatch, fake_ai):
             monkeypatch.setenv(k, str(v))
         c = TestClient(create_app(), raise_server_exceptions=False)
         c.__enter__()
+        _remember_player_keys(c)
         clients.append(c)
         return c
 
