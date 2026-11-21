@@ -32,7 +32,8 @@ docker compose up --build
 - **xAI key** (`XAI_API_KEY`, and set `XAI_BUDGET_USD`, e.g. `1`): the quizmasters get real voices. Without it they use the browser's built-in voice.
 - **Spending caps:** `OPENROUTER_BUDGET_USD` and `XAI_BUDGET_USD`, a little **below** your keys' real limits. The app stops spending before it reaches them.
 - **Port:** if 8080 is taken, set `PORT=9000` (or any free port) in `.env`.
-- **Data** (SQLite database and uploads) lives in the Docker volume `quizmaster-data`. `stop` / `docker compose down` keeps it; `reset` / `docker compose down -v` deletes it.
+- **Uploading** needs a signed-in username (pick one on the first screen). PDF or TXT, up to 50 MB (`UPLOAD_MAX_MB`) and 1500 PDF pages (`MAX_PDF_PAGES`; the upload screen says 300 pages as a recommendation). Per IP: 5 uploads an hour and 15 a day, and one quiz being made at a time. Across all users: 20 AI jobs an hour. A quiz that fails gives the upload back (a failure after the AI was called still counts toward the app-wide 20). The owner can delete their quiz (trash button on the edit page, edit key required).
+- **Data** (SQLite database and uploads) lives in the Docker volume `quizmaster-data` (Compose prefixes it with the project name, e.g. `quiz_master_quizmaster-data`). `stop` / `docker compose down` keeps it; `reset` / `docker compose down -v` deletes it.
 
 **Run the tests** (inside Docker, no keys needed): `./start.sh test` (or `.\start.ps1 test`), or by hand:
 
@@ -55,7 +56,7 @@ Every setting is listed and explained in `.env.example`. The API contract is in 
 
 **Cost, and stopping before the limit.** Every AI call reserves its worst-case cost before it runs (in a database transaction, so parallel calls can't overshoot) and is settled to the provider-reported cost afterwards. The app also reads the key's own reported remaining credit. It refuses new work when the next call wouldn't fit under `*_BUDGET_USD` minus a safety margin, so it stops **before** the limit. `GET /api/quizzes/{id}/cost` shows what one quiz cost to make, to edit and to play; `GET /api/costs` shows total spend per provider.
 
-**Abuse.** Per-IP limits on uploads (hourly and daily), regenerations, attempt starts, chat and voice; one limit across all IPs on AI jobs; at most 2 jobs per IP in the queue; a flood guard in nginx (20 requests/second per IP); the same document can't be uploaded twice (identical file refused at upload, a re-saved copy caught before any AI call); chat has its own small daily budget. Containers run as non-root with memory, CPU and process limits, rotated logs and no extra privileges.
+**Abuse.** Per-IP limits on uploads (hourly and daily), regenerations, attempt starts, chat and voice; one limit across all IPs on AI jobs; one quiz being made at a time per IP, and uploading requires a signed-in username; a flood guard in nginx (20 requests/second per IP); the same document can't be uploaded twice (identical file refused at upload, a re-saved copy caught before any AI call); chat has its own small daily budget. Containers run as non-root with memory, CPU and process limits, rotated logs and no extra privileges.
 
 ## Notes
 
@@ -68,7 +69,7 @@ Every setting is listed and explained in `.env.example`. The API contract is in 
 - **No passwords**, as the brief says, but names can't be impersonated: the browser that claims a username keeps a secret key for it (one browser can hold several names), each attempt has a secret token, and the uploader holds a secret edit key.
 - **Unlimited attempts, but only the first counts.** The correct answer is shown after each question (so players learn), which would make any replay perfect. So only a player's first attempt at a quiz is ranked and gets the hints (at most 3); later attempts are practice.
 - **Voice is optional**: xAI when a key is set, otherwise the browser's voice and speech recognition, free.
-- **Cut:** accounts and assignments, deleting quizzes, near-duplicate document detection, a hands-free voice conversation mode (built, then removed to keep scope tight), chat answers across languages (a question in another language than the document gets a "read the document" nudge), and horizontal scaling (see below).
+- **Cut:** accounts and assignments, near-duplicate document detection, a hands-free voice conversation mode (built, then removed to keep scope tight), chat answers across languages (a question in another language than the document gets a "read the document" nudge), and horizontal scaling (see below).
 
 ### How I built it
 
@@ -92,7 +93,7 @@ From the app's own ledger (`ai_calls` table, `GET /api/quizzes/{id}/cost`), 8 qu
 ### What breaks first with 1,000 players at once
 
 1. **The single backend process and SQLite.** Reads are fast, but every answer, hint and finish is a write, and SQLite allows one writer at a time. With 1,000 people answering, requests queue on the database lock; past `--limit-concurrency 200` the backend answers 503. Rate limits are in memory in that one process, so they don't carry over to a second instance.
-2. **Quiz generation.** At most 2 generate at once with 10 waiting (`MAX_CONCURRENT_GENERATIONS`, `GENERATION_QUEUE_MAX`), plus a global cap of 30 AI jobs an hour. Under a rush of uploads most people get "too many quizzes are being made, try again".
+2. **Quiz generation.** At most 2 generate at once with 10 waiting (`MAX_CONCURRENT_GENERATIONS`, `GENERATION_QUEUE_MAX`), plus a global cap of 20 AI jobs an hour (`AI_JOBS_GLOBAL_LIMIT`). Under a rush of uploads most people get "too many quizzes are being made, try again".
 3. **The AI provider's own rate limits and the budget.** The free tier allows 50 requests a day; a paid key has per-minute limits, and the budget guard stops spending at the cap.
 4. **Polling.** The notification bell polls every 30 seconds per open tab.
 

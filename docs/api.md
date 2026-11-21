@@ -79,14 +79,14 @@ A failed **regeneration** never makes the quiz `failed`: the old version stays l
 
 | Env var | Default | Meaning |
 |---|---|---|
-| `UPLOAD_MAX_MB` | `10` | Max upload size (checked while streaming; 413 beyond) |
-| `MAX_PDF_PAGES` | `300` | Max PDF pages |
+| `UPLOAD_MAX_MB` | `50` | Max upload size (checked while streaming; 413 beyond) |
+| `MAX_PDF_PAGES` | `1500` | Max PDF pages (the UI advertises up to 300 pages) |
 | `ALLOWED_EXTENSIONS` | `pdf,txt` | Also checked against content (`%PDF-` magic; TXT must decode as UTF-8 or fallback encoding) |
 | `UPLOAD_TIMEOUT_S` | `60` | Seconds allowed to receive the whole upload body; slower → 408 `REQUEST_TIMEOUT`. A queue slot is reserved only after the file is fully received and validated |
 | `UPLOAD_RATE_LIMIT` | `5/hour` | Uploads per client IP. Retries and whole-quiz regenerations count here too (each makes a full quiz) |
 | `UPLOAD_DAILY_LIMIT` | `15/day` | The same, per day; more -> 429 `RATE_LIMITED`, `details.limit: "uploads_daily"` |
-| `AI_JOBS_GLOBAL_LIMIT` | `30/hour` | Every AI generation job (upload, retry, regeneration) from all clients together, so changing IP doesn't help; more -> 429 `RATE_LIMITED`, `details.limit: "ai_jobs"`. Refused uploads (duplicates, bad files) don't count, and a job that fails before any AI call (`scanned`, `encrypted`, `corrupt`, `empty`, `too_short`, `too_many_pages`, `duplicate`) gives its token back |
-| `GENERATIONS_PER_IP` | `2` | Jobs one client IP may have generating or waiting; more -> 429 `TOO_MANY_IN_PROGRESS` |
+| `AI_JOBS_GLOBAL_LIMIT` | `20/hour` | Every AI generation job (upload, retry, regeneration) from all clients together, so changing IP doesn't help; more -> 429 `RATE_LIMITED`, `details.limit: "ai_jobs"`. Refused uploads (duplicates, bad files) don't count, and a job that fails before any AI call (`scanned`, `encrypted`, `corrupt`, `empty`, `too_short`, `too_many_pages`, `duplicate`) gives its token back. Any failed quiz gives back the per-IP upload quota (`UPLOAD_RATE_LIMIT`, `UPLOAD_DAILY_LIMIT`) |
+| `GENERATIONS_PER_IP` | `1` | Jobs one client IP may have generating or waiting; more -> 429 `TOO_MANY_IN_PROGRESS` |
 | `PLAYER_CREATE_RATE_LIMIT` | `30/hour` | Player creations per client IP |
 | `ATTEMPT_START_RATE_LIMIT` | `60/hour` | Attempt starts (`POST /quizzes/{id}/attempts`) per client IP; more -> 429 `RATE_LIMITED`, `details.limit: "attempt_starts"` |
 | `MAX_CONCURRENT_GENERATIONS` | `2` | Quizzes generating at once |
