@@ -231,7 +231,7 @@ docker compose run --rm --no-deps backend python -m pytest -q    # tests
 - **Leaderboards.** One per quiz, plus an overall one (total correct answers). Only your **first** attempt at a quiz counts. Later attempts are practice: shown in History, not ranked, no hints.
 - **Profile menu.** Your quizzes played and your rank, My history, and Sign out.
 
-#### For the person who uploaded a quiz** (the owner)
+#### For the person who uploaded a quiz (the owner)
 - **Owner key.** The uploader gets a secret edit key, tied to the username that uploaded it, so another name on the same browser isn't the owner.
 - **Editing.** Regenerate the whole quiz, regenerate one question, or edit a question by hand. A hand-edited question must quote text that's really in the document.
 - **Hints setting.** Choose 0 to 3 hints per quiz.
