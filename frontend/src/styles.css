@@ -531,3 +531,7 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
 .icon-del { display: inline-flex; padding: 0.5rem; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--bad); cursor: pointer; }
 .icon-del:hover:not(:disabled) { background: var(--bad-bg); border-color: var(--bad); }
 .icon-del:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.chat-mark { flex: none; display: inline-grid; place-items: center; width: 1.4rem; height: 1.4rem; border-radius: 50%; font-size: 0.8rem; font-weight: 700; }
+.chat-missed .right .chat-mark { color: var(--ok); background: color-mix(in srgb, var(--ok) 15%, transparent); }
+.chat-missed .wrong .chat-mark { color: var(--bad); background: var(--bad-bg); }

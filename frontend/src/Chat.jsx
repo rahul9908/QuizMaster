@@ -12,7 +12,7 @@ function feedback(qs) {
   const got = qs.length - missed.length;
   if (!missed.length) return `Perfect: ${got} of ${qs.length}. Well done.`;
   const list = missed.map((q) => `Q${q.number} "${short(q.text, 60)}" (${locationText(q.source_location)})`).join('; ');
-  return `You got ${got} of ${qs.length}. You missed ${list}. Tap a question below and I'll explain it.`;
+  return `You got ${got} of ${qs.length}. You missed ${list}. Tap any question below and I'll explain it.`;
 }
 const short = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t);
 
@@ -98,7 +98,6 @@ export default function QuizChat({ attemptId, voice, onMood, name }) {
   }
 
   if (!qs) return <div className="chat" aria-busy="true"><p className="meta">Loading chat...</p></div>;
-  const missed = qs.filter((q) => !q.answer?.correct);
   const off = busy || done;
 
   return (
@@ -107,12 +106,14 @@ export default function QuizChat({ attemptId, voice, onMood, name }) {
       <div className="chat-chips">
         <button type="button" className="ghost" disabled={off} onClick={() => add('qm', feedback(qs))}>How did I do?</button>
       </div>
-      {missed.length > 0 && (
-        <ul className="chat-missed" aria-label="Questions you missed">
-          {missed.map((q) => (
-            <li key={q.id}>
+      {qs.length > 0 && (
+        <ul className="chat-missed" aria-label="Your questions">
+          {qs.map((q) => (
+            <li key={q.id} className={q.answer?.correct ? 'right' : 'wrong'}>
               <button type="button" className="ghost" disabled={off} title={q.text}
+                aria-label={`Question ${q.number}, ${q.answer?.correct ? 'correct' : 'wrong'}: explain`}
                 onClick={() => send(`Explain question ${q.number}: ${q.text}`.slice(0, 300), q.id)}>
+                <span className="chat-mark" aria-hidden="true">{q.answer?.correct ? <Ico n="check" size={16} /> : '✕'}</span>
                 <span className="chat-qn">Q{q.number}</span>
                 <span className="chat-qt">{short(q.text, 110)}</span>
                 <span className="chat-qx">Explain</span>
