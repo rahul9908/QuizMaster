@@ -143,6 +143,8 @@ Failures → 422 `INVALID_USERNAME` with `details.issue`: `too_short`, `too_long
 ```
 `ai_mode`: `live | stub`. `generation_available` is false when the budget guard would refuse a new quiz. `voice_available` is true when an xAI key is set and the voice budget (`XAI_BUDGET_USD`) can cover a line.
 
+
+Also reports the upload limits, so the page can show them next to the upload box: `upload_max_mb` (`UPLOAD_MAX_MB`) and `max_pdf_pages` (`MAX_PDF_PAGES`).
 ### GET /api/quizmasters
 The characters a player can choose when starting an attempt. Persona affects only the intro, answer reactions and verdict. Questions, options and hints are identical for every player, so scores stay comparable.
 ```json

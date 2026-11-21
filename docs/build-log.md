@@ -404,3 +404,7 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Tests: the test client now keeps and sends keys like a browser; new tests for claiming, impersonation refused (sign-in and first attempt), signing back in, legacy claim, and upload as a name. Real two-browser test on a fresh copy: B can't take A's name and is told why, B picks another, A switches between its two names. Brief check and attack suite rerun with keys.
 - Verified: 258 backend tests.
 
+## 2026-11-21T03:09Z - main session: upload limits shown at the upload box
+- The limits were only in a tooltip. The drop zone now says "PDF or TXT · up to 10 MB · PDFs up to 300 pages", and a chosen file shows "2.3 MB of 10 MB max". `/api/health` reports `upload_max_mb` and `max_pdf_pages` from the server's settings, so the text and the browser-side size check follow `UPLOAD_MAX_MB` / `MAX_PDF_PAGES` instead of a hard-coded 10 MB.
+- Verified: 259 tests (new: limits follow the settings); browser check of the empty, chosen and too-big states.
+

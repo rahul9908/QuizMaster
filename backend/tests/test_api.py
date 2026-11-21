@@ -29,7 +29,12 @@ def assert_no_secrets(resp):
 
 def test_health_stub(client):
     assert client.get("/api/health").json() == {"status": "ok", "ai_mode": "stub", "generation_available": True,
-                                                 "voice_available": False}
+                                                 "voice_available": False, "upload_max_mb": 10.0, "max_pdf_pages": 300}
+
+
+def test_health_reports_the_upload_limits(make_client):
+    h = make_client(UPLOAD_MAX_MB="25", MAX_PDF_PAGES="500").get("/api/health").json()
+    assert (h["upload_max_mb"], h["max_pdf_pages"]) == (25.0, 500)
 
 
 def test_health_without_ai_module(client, monkeypatch):

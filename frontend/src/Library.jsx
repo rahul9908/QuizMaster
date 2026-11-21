@@ -221,10 +221,11 @@ function PlayButton({ quiz, user, onPlay, onStart }) {
   );
 }
 
-const MAX_BYTES = 10 * 1024 * 1024;
 const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 function Upload({ user, onUploaded, health, onShow, onEdit }) {
+  const maxMb = health?.upload_max_mb || 10; // the server's real limits (UPLOAD_MAX_MB, MAX_PDF_PAGES)
+  const maxPages = health?.max_pdf_pages || 300;
   const input = useRef(null);
   const [file, setFile] = useState(null);
   const [drag, setDrag] = useState(false);
@@ -241,7 +242,7 @@ function Upload({ user, onUploaded, health, onShow, onEdit }) {
     setFile(null);
     if (!f) return;
     if (!/\.(pdf|txt)$/i.test(f.name)) return setBad('Only PDF or TXT files.');
-    if (f.size > MAX_BYTES) return setBad(`${size(f.size)} is over the 10 MB limit.`);
+    if (f.size > maxMb * 1024 * 1024) return setBad(`${size(f.size)} is over the ${maxMb} MB limit.`);
     if (f.size === 0) return setBad('That file is empty.');
     setFile(f);
   }
@@ -278,7 +279,7 @@ function Upload({ user, onUploaded, health, onShow, onEdit }) {
 
   return (
     <form onSubmit={submit} className={'card upload' + (busy ? ' ai-working' : '')}>
-      <h2>Upload <Tip text="PDF or TXT, up to 10 MB. This browser becomes the quiz owner; clearing browser data loses edit access." /></h2>
+      <h2>Upload <Tip text="This browser becomes the quiz owner; clearing browser data loses edit access." /></h2>
       {health && !health.generation_available && (
         <p className="error">Can't generate quizzes now (AI unavailable or budget reached).</p>
       )}
@@ -287,7 +288,8 @@ function Upload({ user, onUploaded, health, onShow, onEdit }) {
         onDragLeave={() => setDrag(false)}
         onDrop={(e) => { e.preventDefault(); setDrag(false); choose(e.dataTransfer.files[0]); }}>
         <Ico n={file ? 'file' : 'upload'} size={24} />
-        <span>{file ? <><strong>{file.name}</strong> <small>{size(file.size)}</small></> : 'Drop a PDF or TXT file, or click to browse'}</span>
+        <span>{file ? <><strong>{file.name}</strong> <small>{size(file.size)} of {maxMb} MB max</small></> : 'Drop a PDF or TXT file, or click to browse'}</span>
+        <small className="drop-limits">PDF or TXT · up to {maxMb} MB · PDFs up to {maxPages} pages</small>
         <input id="file" type="file" ref={input} aria-label="PDF or TXT file" accept=".pdf,.txt,application/pdf,text/plain" onChange={(e) => choose(e.target.files[0])} />
       </label>
       {bad && <p className="error" role="alert">{bad}</p>}

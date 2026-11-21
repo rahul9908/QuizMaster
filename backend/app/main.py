@@ -321,6 +321,8 @@ class HealthOut(BaseModel):
     ai_mode: str
     generation_available: bool
     voice_available: bool = False
+    upload_max_mb: float = 10      # the upload limits, so the page can show them next to the upload box
+    max_pdf_pages: int = 300
 
 
 class Quizmaster(BaseModel):
@@ -625,13 +627,15 @@ EditKey = Header(default=None, alias="X-Edit-Key")
 
 
 @api.get("/health", response_model=HealthOut)
-def health():
+def health(request: Request):
+    limits = {"upload_max_mb": request.app.state.settings.upload_max_mb,
+              "max_pdf_pages": int(os.environ.get("MAX_PDF_PAGES", "300"))}
     ai = worker.ai
     if ai is None:
-        return {"status": "ok", "ai_mode": "stub", "generation_available": False, "voice_available": False}
+        return {"status": "ok", "ai_mode": "stub", "generation_available": False, "voice_available": False, **limits}
     voice = bool(getattr(ai, "voice_available", lambda: False)())
     return {"status": "ok", "ai_mode": ai.ai_mode(), "generation_available": bool(ai.generation_available()),
-            "voice_available": voice}
+            "voice_available": voice, **limits}
 
 
 @api.get("/quizmasters", response_model=QuizmastersOut)

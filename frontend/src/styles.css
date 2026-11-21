@@ -510,3 +510,5 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
   .profile-menu { width: min(260px, calc(100vw - 24px)); }
 }
 
+/* upload limits shown in the drop zone */
+.drop-limits { display: block; margin-top: var(--s1); font-size: var(--t1); color: var(--muted); letter-spacing: 0.02em; }
