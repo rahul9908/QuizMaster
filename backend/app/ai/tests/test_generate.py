@@ -147,7 +147,7 @@ def test_live_persona_leak_falls_back_to_pool(write, live):
     [(503, None, None)] * 3,
     [(429, None, None), (500, None, None), (502, None, None)],
     [httpx.ConnectError("refused")] * 3,
-    [(400, None, None)],
+    [(400, None, None), (400, None, None)],  # a 400 is asked once more with thinking on
 ])
 def test_live_provider_failure(write, live, replies):
     fake = live(FakeOpenRouter(replies))
@@ -155,7 +155,8 @@ def test_live_provider_failure(write, live, replies):
         ai.generate_quiz("L6", write("c.txt", "\n".join(SENTENCES)), "txt")
     assert e.value.failure_code == "ai_unavailable"
     assert len(fake.chat_requests) == len(replies)  # max 3 attempts; no retry on 4xx/connect errors
-    assert ai.quiz_cost("L6")["make"]["calls"] == len(replies)  # every attempt is in the ledger
+    ledgered = 1 if replies[0] == (400, None, None) else len(replies)  # the thinking-on re-ask shares its row
+    assert ai.quiz_cost("L6")["make"]["calls"] == ledgered  # every attempt is in the ledger
 
 
 def test_connect_error_retried_free(write, live):

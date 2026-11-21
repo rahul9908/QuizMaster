@@ -473,3 +473,7 @@ Milestones for setup, decisions, and submission. Times in UTC.
 
 ## 2026-11-21T08:30Z - main session: quiz titles come from the document's topic
 - User: titles should be generated from the document's topic. Live mode already asks the model for a title; when that title is unusable (gives away an answer, looks like an instruction or a key), the fallback is now the document's two most frequent topic words ("Cells and Energy"), skipping answer words, then a readable file name, then "Your document". Random file names like "xb68fjp6phg218db.pdf" are never used. Demo mode uses the same topic title instead of the first 70 characters. 281 tests pass.
+
+## 2026-11-21T07:45Z - main session: faster quiz generation
+- Measured from the ledger: each quiz made 7.5k-12k output tokens, most of it the model's hidden "thinking"; one call hit the 12k cap and failed. AI_REASONING=off (default) asks OpenRouter to switch thinking off; a model that refuses gets one re-ask with low effort. Each call's time is now logged.
+- Live check on the free model, same 12k-character document: 8 s and 1,114 output tokens (before: 8-12k tokens). 5 of 8 questions passed validation, the minimum; watch quality with the paid model. 281 tests pass.

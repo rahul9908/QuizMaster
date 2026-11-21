@@ -106,6 +106,14 @@ def _actual_cost(usage: dict, worst: float) -> tuple[float, str]:
     return worst, "reserved_estimate"
 
 
+def _reasoning() -> dict:
+    """Hidden "thinking" tokens are most of a reasoning model's output and most of the wait (a quiz reply is ~3k
+    tokens; with thinking it was 8-12k). AI_REASONING=off (default) turns it off where the model allows it;
+    low/medium/high keep it, never returned to us."""
+    v = os.environ.get("AI_REASONING", "off").strip().lower()
+    return {"enabled": False} if v in ("off", "none", "0", "") else {"effort": v, "exclude": True}
+
+
 def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int, phase: str = "make",
               deadline: float | None = None, tries: int = 3, play_share: float | None = None,
               plain_key: str | None = None):
@@ -121,7 +129,7 @@ def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int,
         "max_tokens": max_tokens,
         "response_format": {"type": "json_schema", "json_schema": {"name": "quiz", "strict": True, "schema": schema}},
         "provider": {"require_parameters": True},
-        "reasoning": {"effort": "low", "exclude": True},
+        "reasoning": _reasoning(),
     }
     maybe_refresh_key_limit()
     worst = worst_case(sum(len(x["content"]) for x in messages), max_tokens)
@@ -136,8 +144,15 @@ def chat_json(quiz_id: str, messages: list[dict], schema: dict, max_tokens: int,
         settled = False
         try:
             try:
+                started = time.monotonic()
                 with _client(left) as c:
                     r = c.post("/chat/completions", json=body, headers=_auth())
+                if r.status_code == 400 and body["reasoning"].get("enabled") is False:
+                    # This model can't switch thinking off: ask again with the lightest setting (refused = $0).
+                    body["reasoning"] = {"effort": "low", "exclude": True}
+                    with _client(left) as c:
+                        r = c.post("/chat/completions", json=body, headers=_auth())
+                log.info("openrouter %s: HTTP %s in %.1fs", phase, r.status_code, time.monotonic() - started)
             except (httpx.ConnectError, httpx.ConnectTimeout):  # never reached the provider: $0, retry
                 budget.settle(rid, tokens_in=0, tokens_out=0, cost=0.0, cost_source="none", status="network_error")
                 settled = True

@@ -33,7 +33,7 @@ def test_empty_content_from_a_reasoning_model_is_refused_and_paid(write, live):
     assert out["kind"] in ("answer", "off_topic") and out["paid"] is True and out["reply"]
     assert len(fake.chat_requests) == 1 and ai.quiz_cost("H1")["play"]["total_usd"] == 0.0003
     assert fake.chat_requests[0]["max_tokens"] == 1500
-    assert fake.chat_requests[0]["reasoning"] == {"effort": "low", "exclude": True}
+    assert fake.chat_requests[0]["reasoning"] == {"enabled": False}  # thinking off by default (AI_REASONING)
 
 
 def test_plain_text_still_gets_the_injection_check(write, live):
