@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, findAttempt, getEditKey, saveAttempt, saveEditKey } from './api.js';
+import { api, findAttempt, getEditKey, saveAttempt, saveEditKey, tagEditKeys } from './api.js';
 import { Err, NotFound } from './App.jsx';
 import Ico from './icons.jsx';
 import { Character } from './Quizmaster.jsx';
@@ -16,6 +16,7 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
   async function load() {
     try {
       const d = await api('/quizzes');
+      tagEditKeys(d.quizzes);
       setQuizzes(d.quizzes);
       setErr(null);
     } catch (e) {
@@ -337,6 +338,7 @@ export function QuizPage({ quizId, user, onPlay, onLibrary }) {
     async function load() {
       try {
         const q = await api(`/quizzes/${quizId}`);
+        tagEditKeys([q]);
         if (stop) return;
         setQuiz(q);
         setErr(null);

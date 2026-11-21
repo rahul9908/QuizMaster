@@ -140,6 +140,15 @@ function readEditKey(raw) {
   try { const v = JSON.parse(raw); if (v && typeof v.key === 'string') return v; } catch { /* a key saved before owners were recorded */ }
   return raw ? { key: raw, owner: '' } : null;
 }
+// Keys saved before owners were recorded get the quiz's uploader name, taken from the server's quiz list.
+export function tagEditKeys(quizzes) {
+  for (const q of quizzes || []) {
+    const raw = localStorage.getItem('qm_editkey:' + q.id);
+    const v = readEditKey(raw);
+    if (v && !v.owner && q.owner_username)
+      localStorage.setItem('qm_editkey:' + q.id, JSON.stringify({ key: v.key, owner: q.owner_username.toLowerCase() }));
+  }
+}
 export const getEditKey = (quizId) => {
   const v = readEditKey(localStorage.getItem('qm_editkey:' + quizId));
   return v && (!v.owner || v.owner === currentUser()) ? v.key : null;
