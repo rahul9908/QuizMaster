@@ -143,7 +143,7 @@ export default function App() {
           </header>
         )}
         {!user && health?.ai_mode === 'stub' && <p className="notice">Demo mode (no AI key)</p>}
-        {healthErr && <p className="error" role="alert">Server check failed: {errorText(healthErr)}</p>}
+        {healthErr && <p className="meta" aria-live="polite">Connecting…</p>}
         <main>{body}</main>
       </div>
       <ToastHost />

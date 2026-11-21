@@ -97,7 +97,7 @@ export default function Edit({ quizId, onBack }) {
   if (!key)
     return (
       <section className="card">
-        <p className="error">This browser does not hold the edit key for this quiz, so it cannot edit it.</p>
+        <p className="meta">Only the browser that uploaded this quiz can edit it.</p>
         <Btn icon="back" onClick={onBack}>Library</Btn>
       </section>
     );
@@ -118,7 +118,7 @@ export default function Edit({ quizId, onBack }) {
           {regenerating && <p className="notice">Regenerating. Editing is paused.</p>}
           {(regenerating || busy === 'all') && <Working text="AI is regenerating…" />}
           {q.last_regen_error && !regenerating && (
-            <p className="error">Regeneration failed: {regenErrorText(q.last_regen_error)}. Previous version is live.</p>
+            <p className="meta">The new version didn't come through ({regenErrorText(q.last_regen_error)}), so the current questions stay.</p>
           )}
           <p><CopyLink id={quizId} /></p>
           <HintSetting quiz={q} quizId={quizId} editKey={key} onSaved={load} />

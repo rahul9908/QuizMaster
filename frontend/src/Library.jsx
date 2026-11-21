@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, findAttempt, getEditKey, regenErrorText, saveAttempt, saveEditKey } from './api.js';
+import { api, findAttempt, getEditKey, saveAttempt, saveEditKey } from './api.js';
 import { Err, NotFound } from './App.jsx';
 import Ico from './icons.jsx';
 import { Character } from './Quizmaster.jsx';
@@ -81,7 +81,7 @@ export default function Library({ user, health, onPlay, onEdit, onBoard }) {
                   </p>
                   {q.regenerating && <><p className="notice">Regenerating. Current version stays playable.</p><Working text="AI is regenerating…" /></>}
                   {q.last_regen_error && (
-                    <p className="error">Regeneration failed: {regenErrorText(q.last_regen_error)}. Previous version is live.</p>
+                    <p className="meta">The new version didn't come through, so the current questions stay.</p>
                   )}
                   {starting === q.id ? (
                     <Start quiz={q} user={user} onPlay={onPlay} onCancel={() => setStarting(null)} />
@@ -125,17 +125,17 @@ function HowItWorks() {
 
 // Plain words for each failure, so players never see technical details.
 const FAILED_TEXT = {
-  too_few_questions: "The quizmaster couldn't write enough good questions this time. Try again",
-  ai_unavailable: 'The AI was unavailable. Try again later',
-  internal_error: 'Something went wrong while making this quiz. Try again',
-  interrupted: 'The server restarted while making this quiz. Try again',
-  budget_exhausted: 'The AI budget is used up for now',
-  scanned: 'This PDF is a scan with no text to read',
-  encrypted: 'This PDF is password-protected',
-  corrupt: "This file couldn't be read",
-  empty: 'This file has no text',
-  too_short: 'This document has too little text for a quiz',
-  too_many_pages: 'This PDF has too many pages',
+  too_few_questions: 'The quizmaster needs another go at this one. A retry usually works',
+  ai_unavailable: 'The quizmaster is taking a break. Try again in a little while',
+  internal_error: 'This one needs another try',
+  interrupted: 'This was paused by a restart. A retry will finish it',
+  budget_exhausted: 'Quiz making is paused for now. Check back later',
+  scanned: 'This PDF is made of images, so there is no text to quiz on. Try a text-based PDF',
+  encrypted: 'This PDF is password-protected. Try a copy without a password',
+  corrupt: 'This file could not be opened. Try saving it again or use another file',
+  empty: 'This file has no text to quiz on. Try another file',
+  too_short: 'This document is a bit short for a quiz. Try a longer one',
+  too_many_pages: 'This PDF is longer than we can take. Try a shorter one',
 };
 
 // Failed quiz: reason plus retry (owner, retryable), "upload a different file", or owner-only hint.
@@ -194,8 +194,8 @@ function Failed({ quiz, user, onRetried, onShow }) {
   }
   return (
     <>
-      <p className="status failed" title="This quiz cannot be played">Failed</p>
-      <p className="error">{(FAILED_TEXT[quiz.failure_code] || quiz.failure_reason || 'Something went wrong').replace(/\.+$/, '')}.</p>
+      <p className="status failed" title="This quiz cannot be played yet">Not ready</p>
+      <p className="meta">{(FAILED_TEXT[quiz.failure_code] || 'This one needs another try').replace(/\.+$/, '')}.</p>
       {!owner && !(quiz.retryable && user) && <p className="meta">Only the uploader can retry.</p>}
       {!owner && quiz.retryable && user && !asked && (
         <p><Btn icon="retry" onClick={ask} disabled={busy}>{busy ? 'Sending...' : 'Ask owner to retry'}</Btn></p>
@@ -280,7 +280,7 @@ function Upload({ user, onUploaded, health, onShow, onEdit }) {
     <form onSubmit={submit} className={'card upload' + (busy ? ' ai-working' : '')}>
       <h2>Upload <Tip text="This browser becomes the quiz owner; clearing browser data loses edit access." /></h2>
       {health && !health.generation_available && (
-        <p className="error">Can't generate quizzes now (AI unavailable or budget reached).</p>
+        <p className="meta">Quiz making is paused for now. You can still play every quiz in the library.</p>
       )}
       <label className={'drop' + (drag ? ' over' : '')}
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }}

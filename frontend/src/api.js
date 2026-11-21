@@ -72,33 +72,32 @@ export function errorText(err) {
   switch (err.code) {
     case 'NETWORK':
     case 'UPSTREAM': return 'Refreshing…'; // the server is restarting or briefly away; live views retry on their own
-    case 'HTTP': return 'Something went wrong talking to the server. Please try again.';
+    case 'HTTP': return 'That didn’t go through. Please try again.';
     case 'FILE_REJECTED': return FILE_REASONS[d.reason] || 'That file was rejected.';
-    case 'BAD_REQUEST': return 'The request could not be read. Please try again.';
-    case 'NOT_FOUND': return 'Not found.';
+    case 'BAD_REQUEST': return 'That didn’t go through. Please try again.';
+    case 'NOT_FOUND': return 'We couldn’t find that.';
     case 'USERNAME_TAKEN': return 'That username belongs to another player. Pick a different one.';
-    case 'PLAYER_NOT_FOUND': return 'No player with that username. Pick your username again.';
+    case 'PLAYER_NOT_FOUND': return 'We don’t know that name yet. Pick your username again.';
     case 'QUIZ_NOT_FOUND': return 'That quiz no longer exists.';
-    case 'ATTEMPT_NOT_FOUND': return 'This attempt could not be found, or this browser does not hold its token.';
+    case 'ATTEMPT_NOT_FOUND': return 'This game was played in another browser, so it can only be opened there.';
     case 'QUESTION_NOT_FOUND':
       return d.reason === 'superseded'
         ? 'That question was just replaced by another edit. The list has been reloaded.'
-        : 'That question is not part of this quiz.';
-    case 'INVALID_QUESTION': return 'The question was not saved. Fix the problems shown below.';
-    case 'METHOD_NOT_ALLOWED': return 'That action is not allowed.';
-    case 'QUIZ_NOT_READY': return `This quiz is not ready to play (status: ${d.status || 'unknown'}).`;
+        : 'That question isn’t in this quiz any more.';
+    case 'INVALID_QUESTION': return 'Almost there. Fix the points shown below and save again.';
+    case 'METHOD_NOT_ALLOWED': return 'That isn’t possible here.';
+    case 'QUIZ_NOT_READY': return 'This quiz isn’t ready yet. Check back in a moment.';
     case 'QUIZ_BUSY':
       return d.status === 'regenerating'
-        ? 'The whole quiz is being regenerated right now. Wait for it to finish.'
+        ? 'New questions are on the way. Try again when they’re ready.'
         : 'Another edit on this quiz is in progress. Try again in a moment.';
     case 'ATTEMPT_FINISHED': return 'This attempt is already finished.';
     case 'ALREADY_ANSWERED': return 'You already answered this question.';
     case 'HINT_LIMIT_REACHED': return 'You have used all your hints for this quiz.';
     case 'QUESTION_ALREADY_ANSWERED': return 'Hints are not available for an answered question.';
-    case 'FILE_TOO_LARGE': return 'That file is too large (limit 10 MB).';
+    case 'FILE_TOO_LARGE': return 'That file is too big. Try a smaller one (up to 50 MB).';
     case 'VALIDATION_ERROR': {
-      const f = (d.fields || []).map((x) => `${x.field}: ${x.issue}`).join('; ');
-      return f ? `Invalid input (${f}).` : 'Invalid input.';
+      return 'Something in that form needs a second look. Please check it and try again.';
     }
     case 'INVALID_USERNAME': return USERNAME_ISSUES[d.issue] || 'That username is not valid.';
     case 'RATE_LIMITED':
@@ -107,22 +106,22 @@ export function errorText(err) {
       if (d.limit === 'uploads_daily') return 'You’ve reached today’s limit for new quizzes. Try again tomorrow.';
       if (d.limit === 'regenerations_daily') return 'You’ve reached today’s limit for regenerating. Try again tomorrow.';
       if (d.limit === 'ai_jobs') return `The quizmaster is very busy right now. Try again in ${retryText(err.retryAfter)}.`;
-      return `Too many requests${d.limit ? ` (${d.limit})` : ''}. Try again in ${retryText(err.retryAfter)}.`;
-    case 'GENERATION_QUEUE_FULL': return `Too many quizzes are being generated right now. Try again in ${retryText(err.retryAfter)}.`;
-    case 'TOO_MANY_IN_PROGRESS': return 'You already have quizzes being made. Wait for one to finish.';
+      return `Lots going on right now. Try again in ${retryText(err.retryAfter)}.`;
+    case 'GENERATION_QUEUE_FULL': return `The quizmaster is busy with other quizzes. Try again in ${retryText(err.retryAfter)}.`;
+    case 'TOO_MANY_IN_PROGRESS': return 'Your last quiz is still being made. You can upload the next one when it’s ready.';
     case 'DUPLICATE_DOCUMENT': return 'This document is already in the library.';
     case 'QUIZ_NOT_RETRYABLE':
       return d.reason === 'file_missing' || d.failure_code === 'file_missing'
-        ? 'The uploaded file is no longer on the server, so this quiz cannot be retried. Upload the file again.'
-        : 'This quiz cannot be retried (the problem is with the file itself). Upload a different file.';
-    case 'INTERNAL_ERROR': return 'The server hit an unexpected error. Please try again.';
-    case 'REQUEST_TIMEOUT': return 'The upload took too long to arrive and was cancelled. Check your connection and try again.';
-    case 'AI_UNAVAILABLE': return 'The AI quizmaster is unavailable right now. Please try again later.';
+        ? 'Please upload the file again to try once more.'
+        : 'A retry won’t help with this file. Try a different one.';
+    case 'INTERNAL_ERROR': return 'That didn’t go through. Please try again.';
+    case 'REQUEST_TIMEOUT': return 'The upload was taking too long. Check your connection and try again.';
+    case 'AI_UNAVAILABLE': return 'The quizmaster is taking a break. Try again in a little while.';
     case 'BUDGET_EXHAUSTED':
       return d.scope === 'daily'
-        ? 'Today’s AI budget is used up. Try again tomorrow.'
-        : 'The AI budget has been reached, so no new AI work can be done.';
-    default: return err.message || `Request failed (HTTP ${err.status}).`;
+        ? 'The quizmaster is done for today. Try again tomorrow.'
+        : 'New quizzes are paused for now. Every quiz in the library can still be played.';
+    default: return 'That didn’t go through. Please try again.';
   }
 }
 
