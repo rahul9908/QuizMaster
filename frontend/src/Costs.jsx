@@ -20,9 +20,6 @@ export default function Costs({ user }) {
 
   const { summary, quizzes } = data;
   const spent = summary.providers.reduce((s, p) => s + p.spent_usd, 0);
-  const made = quizzes.filter((q) => q.make_usd > 0);
-  const avgMake = made.length ? made.reduce((s, q) => s + q.make_usd, 0) / made.length : 0;
-  const plays = quizzes.reduce((s, q) => s + q.play_usd, 0);
   const name = { openrouter: 'OpenRouter (text)', xai: 'xAI (voice)' };
 
   return (
@@ -40,8 +37,6 @@ export default function Costs({ user }) {
             <small>{p.budget_usd > 0 ? `of ${usd(p.budget_usd)} budget · ${usd(p.remaining_usd)} left` : 'no budget set (off)'}{p.blocked && p.budget_usd > 0 ? ' · paused' : ''}</small>
           </div>
         ))}
-        <div className="cost-card"><span>Avg. cost to make</span><strong>{usd(avgMake)}</strong><small>{made.length} paid {made.length === 1 ? 'quiz' : 'quizzes'} · {quizzes.length} in total</small></div>
-        <div className="cost-card"><span>Cost to play</span><strong>{usd(plays)}</strong><small>chat answers and voice, all quizzes</small></div>
       </div>
 
       <h3>Per quiz</h3>
@@ -50,8 +45,8 @@ export default function Costs({ user }) {
           <thead>
             <tr>
               <th>Quiz</th><th>By</th><th>Made</th><th>Model</th>
-              <th className="n">AI calls</th><th className="n">Tokens in</th><th className="n">Tokens out</th><th className="n">Voice chars</th>
-              <th className="n">Make</th><th className="n">Edit</th><th className="n">Play</th><th className="n">Total</th>
+              <th className="n">AI calls</th><th className="n">Tokens in</th><th className="n">Tokens out</th>
+              <th className="n">Cost</th>
             </tr>
           </thead>
           <tbody>
@@ -64,10 +59,6 @@ export default function Costs({ user }) {
                 <td className="n">{num(q.calls)}{q.failed_calls > 0 && <small title="calls that failed (refused or timed out)"> ({q.failed_calls} failed)</small>}</td>
                 <td className="n">{num(q.tokens_in)}</td>
                 <td className="n">{num(q.tokens_out)}</td>
-                <td className="n">{num(q.voice_chars)}</td>
-                <td className="n">{usd(q.make_usd)}</td>
-                <td className="n">{usd(q.edit_usd)}</td>
-                <td className="n">{usd(q.play_usd)}</td>
                 <td className="n"><strong>{usd(q.total_usd)}</strong></td>
               </tr>
             ))}

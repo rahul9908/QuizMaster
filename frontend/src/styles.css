@@ -524,5 +524,5 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
 .cost-table td, .cost-table th { padding: 0.55rem 0.75rem; white-space: nowrap; }
 .cost-table .n { text-align: right; font-variant-numeric: tabular-nums; }
 .cost-table .t { white-space: normal; min-width: 12rem; }
-.cost-table .m { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; }
+.cost-table .m { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; }
 .cost-table small { color: var(--muted); font-weight: 400; }

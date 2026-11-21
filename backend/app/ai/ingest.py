@@ -84,7 +84,7 @@ def load(file_path: str, source_type: str) -> Doc:
 
 
 def _load_pdf(path: str) -> Doc:
-    max_pages = int(os.environ.get("MAX_PDF_PAGES", "300"))
+    max_pages = int(os.environ.get("MAX_PDF_PAGES", "1500"))
     try:
         reader = PdfReader(path)
         if reader.is_encrypted:

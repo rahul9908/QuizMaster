@@ -79,6 +79,20 @@ export default function Edit({ quizId, onBack }) {
     run('all', () => post('/regenerate'), 'Regeneration started. The current version stays playable until it finishes.');
   }
 
+  async function deleteQuiz() {
+    if (!window.confirm('Delete this quiz for everyone? Its questions, attempts and scores are removed. This cannot be undone.')) return;
+    setBusy('delete');
+    setErr(null);
+    try {
+      await api(`/quizzes/${quizId}`, { method: 'DELETE', editKey: key });
+      localStorage.removeItem('qm_editkey:' + quizId);
+      onBack();
+    } catch (e) {
+      setErr(e);
+      setBusy(null);
+    }
+  }
+
   if (!key)
     return (
       <section className="card">
@@ -108,7 +122,8 @@ export default function Edit({ quizId, onBack }) {
           <p><CopyLink id={quizId} /></p>
           <HintSetting quiz={q} quizId={quizId} editKey={key} onSaved={load} />
           <p>
-            <Btn icon="sparkles" onClick={regenAll} disabled={locked} title={locked ? 'Busy' : 'Replace all questions (uses AI budget)'}>{busy === 'all' ? 'Starting...' : 'Regenerate all'}</Btn>
+            <Btn icon="sparkles" onClick={regenAll} disabled={locked} title={locked ? 'Busy' : 'Replace all questions (uses AI budget)'}>{busy === 'all' ? 'Starting...' : 'Regenerate all'}</Btn>{' '}
+            <Btn onClick={deleteQuiz} disabled={locked} title={locked ? 'Busy' : 'Delete this quiz for everyone'}>{busy === 'delete' ? 'Deleting...' : 'Delete quiz'}</Btn>
           </p>
           <Stats stats={stats} />
           <h3>Questions</h3>

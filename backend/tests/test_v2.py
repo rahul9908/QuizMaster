@@ -764,3 +764,23 @@ def test_username_lock_without_passwords(make_client):
     r = c.post("/api/players", json={"username": "oldtimer"}, headers={"X-Player-Key": "x"})
     assert r.status_code == 200 and r.json()["player_key"]   # claimed by the next browser
     assert c.post("/api/players", json={"username": "oldtimer"}, headers={"X-Player-Key": "x"}).status_code == 409
+
+
+
+def test_owner_deletes_quiz_with_its_scores(client):
+    from tests.conftest import owner, ready_quiz, start, tok
+    qid = ready_quiz(client)
+    key = owner(client)
+    s = start(client, qid, "deleter_p").json()
+    q = client.get(f"/api/attempts/{s['attempt_id']}", headers=tok(s)).json()["questions"][0]
+    client.post(f"/api/attempts/{s['attempt_id']}/answers", json={"question_id": q["id"], "selected_index": 0}, headers=tok(s))
+
+    assert client.delete(f"/api/quizzes/{qid}").status_code == 404                                  # no key
+    assert client.delete(f"/api/quizzes/{qid}", headers={"X-Edit-Key": "wrong"}).status_code == 404  # wrong key
+    assert client.get(f"/api/quizzes/{qid}").status_code == 200
+
+    assert client.delete(f"/api/quizzes/{qid}", headers=key).status_code == 204
+    assert client.get(f"/api/quizzes/{qid}").status_code == 404
+    assert qid not in [x["id"] for x in client.get("/api/quizzes").json()["quizzes"]]
+    assert "deleter_p" not in [e["username"] for e in client.get("/api/leaderboard").json()["entries"]]
+    assert client.delete(f"/api/quizzes/{qid}", headers=key).status_code == 404                     # already gone

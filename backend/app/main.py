@@ -322,7 +322,7 @@ class HealthOut(BaseModel):
     generation_available: bool
     voice_available: bool = False
     upload_max_mb: float = 10      # the upload limits, so the page can show them next to the upload box
-    max_pdf_pages: int = 300
+    max_pdf_pages: int = 1500
 
 
 class Quizmaster(BaseModel):
@@ -629,7 +629,7 @@ EditKey = Header(default=None, alias="X-Edit-Key")
 @api.get("/health", response_model=HealthOut)
 def health(request: Request):
     limits = {"upload_max_mb": request.app.state.settings.upload_max_mb,
-              "max_pdf_pages": int(os.environ.get("MAX_PDF_PAGES", "300"))}
+              "max_pdf_pages": int(os.environ.get("MAX_PDF_PAGES", "1500"))}
     ai = worker.ai
     if ai is None:
         return {"status": "ok", "ai_mode": "stub", "generation_available": False, "voice_available": False, **limits}
@@ -1163,6 +1163,36 @@ def quiz_settings(quiz_id: str, body: SettingsIn, conn=Depends(get_db), key: Opt
     require_owner(conn, quiz_id, key)
     conn.execute("UPDATE quizzes SET hints_per_attempt=? WHERE id=?", (body.hints_per_attempt, quiz_id))
     return {"quiz_id": quiz_id, "hints_per_attempt": body.hints_per_attempt}
+
+
+@api.delete("/quizzes/{quiz_id}", status_code=204)
+def delete_quiz(quiz_id: str, request: Request, conn=Depends(get_db), key: Optional[str] = EditKey):
+    """The owner removes the quiz for everyone: its questions, attempts, scores, chat and the uploaded file.
+    The ledger of AI calls is kept (unlinked), so money already spent still counts against the budget."""
+    st = request.app.state
+    quiz = require_owner(conn, quiz_id, key)
+    with st.edit_lock:
+        editing = quiz_id in st.edit_busy
+    if quiz["status"] == "processing" or quiz["regenerating"] or editing:
+        raise busy("processing" if quiz["status"] == "processing" else "regenerating")  # a worker would write to it
+    attempts = "SELECT id FROM attempts WHERE quiz_id=?"
+    with db.tx(conn):
+        have = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}  # chat tables are created lazily
+        for table in ("attempt_questions", "answers", "hint_uses", "chat_messages"):
+            if table in have:
+                conn.execute(f"DELETE FROM {table} WHERE attempt_id IN ({attempts})", (quiz_id,))
+        conn.execute("DELETE FROM hints WHERE question_id IN (SELECT id FROM questions WHERE quiz_id=?)", (quiz_id,))
+        for table in ("attempts", "questions", "persona_lines", "notifications", "chat_passages", "chat_indexed",
+                      "ai_quizzes", "ai_reservations"):
+            if table in have:
+                conn.execute(f"DELETE FROM {table} WHERE quiz_id=?", (quiz_id,))
+        if "ai_calls" in have:
+            conn.execute("UPDATE ai_calls SET quiz_id=NULL WHERE quiz_id=?", (quiz_id,))
+        conn.execute("UPDATE quizzes SET duplicate_of=NULL WHERE duplicate_of=?", (quiz_id,))
+        conn.execute("DELETE FROM quizzes WHERE id=?", (quiz_id,))
+    with suppress(OSError):
+        os.remove(quiz["stored_path"])
+    return Response(status_code=204)
 
 
 @api.post("/quizzes/{quiz_id}/regenerate", response_model=RegenOut, status_code=202)

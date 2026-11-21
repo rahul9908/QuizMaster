@@ -420,3 +420,9 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Frontend: summary cards (total spent, each provider against its budget with a bar, average cost to make, cost to play) and the per-quiz table in a scroll box; refreshes live with the library.
 - Decision: the page is visible to every signed-in player, like `/api/costs`, which was already public (aggregate spend only; no keys, no prompts, no document text).
 - Verified: 262 tests; mocked browser check at desktop and phone widths (nav order, cards, row figures, no page overflow). One check failed first because CSS uppercases the card labels; the test was wrong, not the page.
+
+## 2026-11-21T03:50Z - main session: owner can delete a quiz; simpler Cost page; 1500-page uploads
+- `DELETE /api/quizzes/{id}` (edit key only, same 404 as an unknown quiz otherwise). Removes questions, attempts, scores, chat and the file; refused while the quiz is generating or being edited. The AI-call ledger is kept, unlinked, so spent money still counts against the budget. "Delete quiz" button on the Edit page, with a confirm.
+- Cost page simplified on request: three cards (total, OpenRouter, xAI) and one cost column; make/edit/play and voice characters dropped. Fits one screen at full width.
+- Upload limits raised to 1500 PDF pages and 50 MB (nginx 51m). The UI says "up to 300 pages" as the user asked. "How it works" reworded.
+- Verified: 263 tests; full-width screenshot of the Cost page.

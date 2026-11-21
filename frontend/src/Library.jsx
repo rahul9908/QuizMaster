@@ -115,9 +115,9 @@ function HowItWorks() {
       onToggle={(e) => { setOpen(e.target.open); if (e.target.open) localStorage.removeItem(HOW_KEY); else localStorage.setItem(HOW_KEY, '1'); }}>
       <summary>How it works</summary>
       <ol>
-        <li>Upload a PDF or TXT file.</li>
-        <li>AI writes 5-10 questions.</li>
-        <li>Play, use up to 3 hints, climb the board.</li>
+        <li><strong>Upload</strong> a PDF or text file, up to 300 pages.</li>
+        <li><strong>The quizmaster</strong> writes 5 to 10 questions, each with its source.</li>
+        <li><strong>Play</strong> with up to 3 hints. Your first try counts on the leaderboard.</li>
       </ol>
     </details>
   );
@@ -224,8 +224,7 @@ function PlayButton({ quiz, user, onPlay, onStart }) {
 const size = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 function Upload({ user, onUploaded, health, onShow, onEdit }) {
-  const maxMb = health?.upload_max_mb || 10; // the server's real limits (UPLOAD_MAX_MB, MAX_PDF_PAGES)
-  const maxPages = health?.max_pdf_pages || 300;
+  const maxMb = health?.upload_max_mb || 50; // the server's real limits (UPLOAD_MAX_MB, MAX_PDF_PAGES)
   const input = useRef(null);
   const [file, setFile] = useState(null);
   const [drag, setDrag] = useState(false);
@@ -289,7 +288,7 @@ function Upload({ user, onUploaded, health, onShow, onEdit }) {
         onDrop={(e) => { e.preventDefault(); setDrag(false); choose(e.dataTransfer.files[0]); }}>
         <Ico n={file ? 'file' : 'upload'} size={24} />
         <span>{file ? <><strong>{file.name}</strong> <small>{size(file.size)} of {maxMb} MB max</small></> : 'Drop a PDF or TXT file, or click to browse'}</span>
-        <small className="drop-limits">PDF or TXT · up to {maxMb} MB · PDFs up to {maxPages} pages</small>
+        <small className="drop-limits">PDF or TXT · up to {maxMb} MB · up to 300 pages</small>
         <input id="file" type="file" ref={input} aria-label="PDF or TXT file" accept=".pdf,.txt,application/pdf,text/plain" onChange={(e) => choose(e.target.files[0])} />
       </label>
       {bad && <p className="error" role="alert">{bad}</p>}

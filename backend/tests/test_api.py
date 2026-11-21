@@ -29,7 +29,7 @@ def assert_no_secrets(resp):
 
 def test_health_stub(client):
     assert client.get("/api/health").json() == {"status": "ok", "ai_mode": "stub", "generation_available": True,
-                                                 "voice_available": False, "upload_max_mb": 10.0, "max_pdf_pages": 300}
+                                                 "voice_available": False, "upload_max_mb": 50.0, "max_pdf_pages": 1500}
 
 
 def test_health_reports_the_upload_limits(make_client):
