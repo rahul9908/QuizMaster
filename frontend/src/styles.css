@@ -526,3 +526,8 @@ button.primary kbd, button[type="submit"] kbd { color: #fff; background: transpa
 .cost-table .t { white-space: normal; min-width: 12rem; }
 .cost-table .m { max-width: 16rem; overflow: hidden; text-overflow: ellipsis; }
 .cost-table small { color: var(--muted); font-weight: 400; }
+
+.regen-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.icon-del { display: inline-flex; padding: 0.5rem; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--bad); cursor: pointer; }
+.icon-del:hover:not(:disabled) { background: var(--bad-bg); border-color: var(--bad); }
+.icon-del:disabled { opacity: 0.4; cursor: not-allowed; }

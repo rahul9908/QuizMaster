@@ -1,3 +1,4 @@
+import Ico from './icons.jsx';
 import { useEffect, useState } from 'react';
 import { api, getEditKey, locationText, regenErrorText } from './api.js';
 import { Err } from './App.jsx';
@@ -121,9 +122,10 @@ export default function Edit({ quizId, onBack }) {
           )}
           <p><CopyLink id={quizId} /></p>
           <HintSetting quiz={q} quizId={quizId} editKey={key} onSaved={load} />
-          <p>
-            <Btn icon="sparkles" onClick={regenAll} disabled={locked} title={locked ? 'Busy' : 'Replace all questions (uses AI budget)'}>{busy === 'all' ? 'Starting...' : 'Regenerate all'}</Btn>{' '}
-            <Btn onClick={deleteQuiz} disabled={locked} title={locked ? 'Busy' : 'Delete this quiz for everyone'}>{busy === 'delete' ? 'Deleting...' : 'Delete quiz'}</Btn>
+          <p className="regen-row">
+            <Btn icon="sparkles" onClick={regenAll} disabled={locked} title={locked ? 'Busy' : 'Replace all questions (uses AI budget)'}>{busy === 'all' ? 'Starting...' : 'Regenerate all'}</Btn>
+            <button type="button" className="icon-del" onClick={deleteQuiz} disabled={locked}
+              title={locked ? 'Busy' : 'Delete this quiz'} aria-label="Delete this quiz"><Ico n="trash" /></button>
           </p>
           <Stats stats={stats} />
           <h3>Questions</h3>
