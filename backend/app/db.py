@@ -130,6 +130,7 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE INDEX IF NOT EXISTS notifications_quiz ON notifications (quiz_id, id);
 {CHAT_DDL}
 CREATE INDEX IF NOT EXISTS chat_attempt ON chat_messages (attempt_id);
+CREATE UNIQUE INDEX IF NOT EXISTS players_username_nocase ON players(username COLLATE NOCASE);
 """
 SCHEMA = SCHEMA.replace("{QUESTIONS_DDL}", QUESTIONS_DDL.format(t="IF NOT EXISTS questions") + ";").replace("{ATTEMPTS_DDL}", ATTEMPTS_DDL.format(t="IF NOT EXISTS attempts") + ";").replace("{CHAT_DDL}", CHAT_DDL)
 
@@ -171,6 +172,8 @@ def _cols(conn, table: str) -> set:
 
 def _migrate(conn, default_hints: int) -> None:
     """Bring a v1 database up to the current shape. No-op on fresh or current DBs."""
+    if _cols(conn, "players"):  # names compare without case; capitals are kept for display
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS players_username_nocase ON players(username COLLATE NOCASE)")
     if not _cols(conn, "quizzes"):
         return
     conn.execute("PRAGMA foreign_keys = OFF")  # must be set outside a transaction

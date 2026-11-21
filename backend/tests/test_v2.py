@@ -94,16 +94,16 @@ def test_unlimited_attempts_numbered(client):
     qid = ready_quiz(client)
     got = [start(client, qid, "Rahul", ip="10.0.0.5").json() for _ in range(3)]
     assert [(g["attempt_number"], g["display_name"]) for g in got] == [
-        (1, "rahul"), (2, "rahul (2)"), (3, "rahul (3)")]
+        (1, "Rahul"), (2, "Rahul (2)"), (3, "Rahul (3)")]
     assert all(g["quiz_version"] == 1 for g in got)
     other = start(client, qid, "someone", ip="10.0.0.5").json()
     assert other["attempt_number"] == 1  # numbering is per player
     r = client.get(f"/api/attempts/{got[1]['attempt_id']}", headers=tok(got[1])).json()
-    assert (r["attempt_number"], r["display_name"]) == (2, "rahul (2)")
+    assert (r["attempt_number"], r["display_name"]) == (2, "Rahul (2)")
     fin = client.post(f"/api/attempts/{got[2]['attempt_id']}/finish", headers=tok(got[2])).json()
-    assert fin["display_name"] == "rahul (3)"
+    assert fin["display_name"] == "Rahul (3)"
     p = client.get("/api/players/rahul").json()
-    assert [a["display_name"] for a in p["attempts"]][0:3] == ["rahul (3)", "rahul (2)", "rahul"]
+    assert [a["display_name"] for a in p["attempts"]][0:3] == ["Rahul (3)", "Rahul (2)", "Rahul"]
 
 
 def test_attempt_number_race(client):
@@ -809,3 +809,10 @@ def test_another_name_on_the_owners_browser_is_a_normal_player(client):
     key = owner(client)["X-Edit-Key"]
     assert start(client, qid, "second_name", key=key).status_code == 201   # same browser, edit key still sent
     assert client.get("/api/players/second_name").json()["attempts"][0]["counts_for_leaderboard"] is True
+
+
+def test_username_keeps_capitals_but_compares_without_case(client):
+    r = client.post("/api/players", json={"username": "Rahul"})
+    assert r.status_code == 201 and r.json()["username"] == "Rahul"
+    assert client.post("/api/players", json={"username": "RAHUL"}, headers={"X-Player-Key": "x"}).status_code == 409
+    assert client.get("/api/players/rahul").json()["username"] == "Rahul"

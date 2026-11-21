@@ -162,7 +162,7 @@ def _remember_player_keys(c):
             resp.read()
             d = resp.json()
             if d.get("player_key"):
-                keys[d["username"]] = d["player_key"]
+                keys[d["username"].lower()] = d["player_key"]
 
     c.event_hooks = {"request": [add_key], "response": [save_key]}
     c.player_keys = keys

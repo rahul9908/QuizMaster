@@ -58,14 +58,14 @@ def test_error_format(client):
 
 
 @pytest.mark.parametrize("raw,expected", [
-    ("  Rahul_01 ", "rahul_01"),
-    ("ＲＡＨＵＬ", "rahul"),          # fullwidth -> NFKC
-    ("MiXeD-Name", "mixed-name"),
+    ("  Rahul_01 ", "Rahul_01"),     # capitals kept for display
+    ("ＲＡＨＵＬ", "RAHUL"),          # fullwidth -> NFKC
+    ("MiXeD-Name", "MiXeD-Name"),
 ])
 def test_username_normalization(client, raw, expected):
     r = client.post("/api/players", json={"username": raw})
     assert r.status_code == 201 and r.json()["username"] == expected
-    again = client.post("/api/players", json={"username": expected.upper()})
+    again = client.post("/api/players", json={"username": expected.lower()})  # same player, any capitals
     assert again.status_code == 200 and again.json()["username"] == expected
 
 

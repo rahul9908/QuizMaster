@@ -118,11 +118,13 @@ def client_ip(request: Request) -> str:
 
 # ---------------------------------------------------------------- helpers
 
-USERNAME_RE = re.compile(r"[a-z0-9_-]+")
+USERNAME_RE = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def normalize_username(raw: str) -> str:
-    name = unicodedata.normalize("NFKC", raw).strip().casefold()
+    # Capitals are kept as typed for display ("Rahul"), but names compare without case (COLLATE NOCASE), so
+    # "rahul" and "RAHUL" are the same player and nobody can pose as someone else with different capitals.
+    name = unicodedata.normalize("NFKC", raw).strip()
     issue = ("too_short" if len(name) < 3 else "too_long" if len(name) > 20
              else None if USERNAME_RE.fullmatch(name) else "bad_characters")
     if issue:
@@ -672,7 +674,7 @@ def require_player(conn, name: str, key: Optional[str]):
     """The player row, if this request may act as `name`: the name was claimed with this key, or it was made
     before names had keys. Usernames have no passwords (the brief says to skip them); the browser that
     claims a name holds a secret key instead, so no one else can play, upload or ask as that name."""
-    row = conn.execute("SELECT id, key_hash FROM players WHERE username=?", (name,)).fetchone()
+    row = conn.execute("SELECT id, username, key_hash FROM players WHERE username=? COLLATE NOCASE", (name,)).fetchone()
     if not row:
         raise ApiError(404, "PLAYER_NOT_FOUND", "No player with that username.")
     if row["key_hash"] is not None and not key_matches(row["key_hash"], key):
@@ -685,14 +687,14 @@ def create_player(body: PlayerIn, request: Request, conn=Depends(get_db), key: O
     """Claim a username (201, with a new `player_key`) or sign back in with it (200, the stored key must match).
     A name from before keys existed is claimed by the next browser that uses it."""
     name = normalize_username(body.username)
-    row = conn.execute("SELECT username, created_at, key_hash FROM players WHERE username=?", (name,)).fetchone()
+    row = conn.execute("SELECT username, created_at, key_hash FROM players WHERE username=? COLLATE NOCASE", (name,)).fetchone()
     if row and row["key_hash"] is not None:
         if not key_matches(row["key_hash"], key):
             raise name_taken()
         return JSONResponse({"username": row["username"], "created_at": row["created_at"]}, status_code=200)
     new_key = secrets.token_urlsafe(32)
     if row:  # made before names had keys: this browser claims it
-        claimed = conn.execute("UPDATE players SET key_hash=? WHERE username=? AND key_hash IS NULL",
+        claimed = conn.execute("UPDATE players SET key_hash=? WHERE username=? COLLATE NOCASE AND key_hash IS NULL",
                                (hash_token(new_key), name)).rowcount == 1
         if not claimed:
             raise name_taken()
@@ -704,7 +706,7 @@ def create_player(body: PlayerIn, request: Request, conn=Depends(get_db), key: O
                            (name, db.now(), hash_token(new_key))).rowcount == 1
     if not created:  # someone claimed it a moment ago
         raise name_taken()
-    row = conn.execute("SELECT username, created_at FROM players WHERE username=?", (name,)).fetchone()
+    row = conn.execute("SELECT username, created_at FROM players WHERE username=? COLLATE NOCASE", (name,)).fetchone()
     return {**dict(row), "player_key": new_key}
 
 
@@ -751,11 +753,12 @@ def totals(rows) -> dict:
 @api.get("/players/{username}", response_model=PlayerDetail)
 def get_player(username: str, conn=Depends(get_db)):
     name = normalize_username(username)
-    player = conn.execute("SELECT id, username FROM players WHERE username=?", (name,)).fetchone()
+    player = conn.execute("SELECT id, username FROM players WHERE username=? COLLATE NOCASE", (name,)).fetchone()
     if not player:
         raise ApiError(404, "PLAYER_NOT_FOUND", "No player with that username.")
     rows = attempt_rows(conn, " WHERE a.player_id=?", (player["id"],))
     t = totals(rows).get(player["id"], {"total_correct": 0, "quizzes_played": 0})
+    name = player["username"]  # as first typed
     attempts = [{**dict(r), "display_name": display_name(name, r["attempt_number"]),
                  "finished": r["finished_at"] is not None, "counts_for_leaderboard": ranked(r)}
                 for r in sorted(rows, key=lambda r: (r["started_at"], r["attempt_number"]), reverse=True)]
@@ -833,7 +836,7 @@ async def _receive_upload(request: Request, s: Settings):
         owner = normalize_username(raw_owner)
         conn = db.connect(s.db_path)
         try:
-            require_player(conn, owner, request.headers.get("x-player-key"))
+            owner = require_player(conn, owner, request.headers.get("x-player-key"))["username"]
         finally:
             conn.close()
     ext = upload.filename.rsplit(".", 1)[-1].lower() if "." in upload.filename else ""
@@ -903,7 +906,8 @@ def start_attempt(quiz_id: str, body: AttemptIn, request: Request, conn=Depends(
                               "WHERE player_id=? AND quiz_id=?", (player["id"], quiz_id)).fetchone()[0]
         # The owner is the name that uploaded it; another name on the same browser plays (and ranks) normally.
         # Quizzes from before uploads needed a name fall back to the edit key.
-        is_uploader = (quiz["owner_username"] == name if quiz["owner_username"]
+        name = player["username"]  # the stored capitals, whatever was typed this time
+        is_uploader = (quiz["owner_username"].casefold() == name.casefold() if quiz["owner_username"]
                        else key_matches(quiz["edit_key_hash"], edit_key))
         # "Up to 3 hints per quiz": the first attempt gets the quiz's hints (never more than 3); practice
         # attempts get none (the answers were already shown in the first one).
@@ -1304,7 +1308,7 @@ def request_retry(quiz_id: str, body: PlayerIn, request: Request, conn=Depends(g
     request.app.state.limiter.hit(f"retryreq:{client_ip(request)}", *request.app.state.settings.retry_request_rate,
                                   "retry_requests")
     with db.tx(conn):
-        require_player(conn, name, player_key)
+        name = require_player(conn, name, player_key)["username"]  # as stored, whatever capitals were typed
         quiz = conn.execute(QUIZ_SELECT + " WHERE q.id=?", (quiz_id,)).fetchone()
         if not quiz:
             raise ApiError(404, "QUIZ_NOT_FOUND", "Quiz not found.")
@@ -1314,7 +1318,7 @@ def request_retry(quiz_id: str, body: PlayerIn, request: Request, conn=Depends(g
         last_fail = conn.execute("SELECT COALESCE(MAX(id), 0) FROM notifications WHERE quiz_id=? "
                                  "AND type='quiz_failed'", (quiz_id,)).fetchone()[0]
         already = conn.execute("SELECT 1 FROM notifications WHERE quiz_id=? AND type='retry_requested' "
-                               "AND username=? AND id>?", (quiz_id, name, last_fail)).fetchone()
+                               "AND username=? COLLATE NOCASE AND id>?", (quiz_id, name, last_fail)).fetchone()
         if not already:
             db.notify(conn, quiz_id, "retry_requested", name, {"username": name})
     return JSONResponse({"requested": True, "already": bool(already)}, status_code=200 if already else 201)

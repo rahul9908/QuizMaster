@@ -451,3 +451,6 @@ Milestones for setup, decisions, and submission. Times in UTC.
 
 ## 2026-11-21T06:50Z - main session: the owner is the uploading name, not the browser
 - User: switching to another username on the same browser still made you the quiz owner. The edit key is now stored with the name that uploaded it; other names on that browser don't see owner controls and their attempts rank normally. The server decides "uploader" by owner_username (edit key only for quizzes made before uploads needed a name). 274 tests pass.
+
+## 2026-11-21T07:20Z - main session: usernames keep their capitals
+- User wanted case in usernames. Chosen (user): keep capitals for display ("Rahul"), compare without case (COLLATE NOCASE plus a unique NOCASE index), so "rahul"/"RAHUL" can't pose as "Rahul". Stored names are used for owners, attempts and notifications whatever capitals are typed. 275 tests pass.
