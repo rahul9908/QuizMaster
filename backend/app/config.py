@@ -32,8 +32,8 @@ class Settings:
     speech_rate: tuple[int, int] = (300, 3600)
     upload_daily_rate: tuple[int, int] = (15, 86400)   # uploads, retries and whole-quiz regenerations, per IP
     regen_ip_daily_rate: tuple[int, int] = (30, 86400)  # all regenerations, per IP
-    ai_jobs_rate: tuple[int, int] = (30, 3600)          # every AI generation job, all IPs together
-    generations_per_ip: int = 2                         # quizzes one IP may have generating or waiting
+    ai_jobs_rate: tuple[int, int] = (20, 3600)          # every AI generation job, all IPs together
+    generations_per_ip: int = 1                         # quizzes one IP may have generating or waiting
     chat_per_attempt: int = 10                          # answered questions per finished attempt
     chat_rate: tuple[int, int] = (60, 3600)             # chat messages per IP
     chat_global_rate: tuple[int, int] = (600, 3600)     # chat messages, all IPs together
@@ -68,8 +68,8 @@ def load_settings() -> Settings:
         speech_rate=parse_rate(env("SPEECH_RATE_LIMIT", "300/hour")),
         upload_daily_rate=parse_rate(env("UPLOAD_DAILY_LIMIT", "15/day")),
         regen_ip_daily_rate=parse_rate(env("REGENERATIONS_PER_IP_DAILY", "30/day")),
-        ai_jobs_rate=parse_rate(env("AI_JOBS_GLOBAL_LIMIT", "30/hour")),
-        generations_per_ip=max(1, int(env("GENERATIONS_PER_IP", "2"))),
+        ai_jobs_rate=parse_rate(env("AI_JOBS_GLOBAL_LIMIT", "20/hour")),
+        generations_per_ip=max(1, int(env("GENERATIONS_PER_IP", "1"))),
         chat_per_attempt=max(0, int(env("CHAT_MESSAGES_PER_ATTEMPT", "10"))),
         chat_rate=parse_rate(env("CHAT_RATE_LIMIT", "60/hour")),
         chat_global_rate=parse_rate(env("CHAT_GLOBAL_LIMIT", "600/hour")),

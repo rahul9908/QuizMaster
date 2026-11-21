@@ -176,6 +176,7 @@ def make_client(tmp_path, monkeypatch, fake_ai):
         monkeypatch.setenv("DB_PATH", str(tmp_path / "test.db"))
         monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
         monkeypatch.setenv("TRUSTED_PROXIES", "testclient")
+        monkeypatch.setenv("GENERATIONS_PER_IP", "2")  # most tests queue two uploads; the limit itself is tested on its own
         for k, v in env.items():
             monkeypatch.setenv(k, str(v))
         c = TestClient(create_app(), raise_server_exceptions=False)

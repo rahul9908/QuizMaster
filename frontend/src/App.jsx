@@ -26,7 +26,9 @@ const parsePath = () => {
 };
 
 export function Err({ error }) {
-  return error ? <p className="error" role="alert" aria-live="polite">{errorText(error)}</p> : null;
+  if (!error) return null;
+  if (['NETWORK', 'UPSTREAM'].includes(error.code)) return <p className="meta" aria-live="polite">{errorText(error)}</p>; // a blip, not an error
+  return <p className="error" role="alert" aria-live="polite">{errorText(error)}</p>;
 }
 
 export default function App() {

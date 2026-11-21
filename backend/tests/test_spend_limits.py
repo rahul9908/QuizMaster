@@ -169,3 +169,12 @@ def test_fingerprint_ignores_punctuation_and_spacing():
     a = text_fingerprint("The cell, membrane: controls\n what enters -- 42 times!")
     assert a == text_fingerprint("the CELL membrane controls what enters 42 times")
     assert a != text_fingerprint("the cell membrane controls what enters 43 times")
+
+
+
+def test_default_is_one_quiz_in_progress_per_ip(make_client, fake_ai):
+    from app.config import load_settings
+    import os
+    os.environ.pop("GENERATIONS_PER_IP", None)
+    assert load_settings().generations_per_ip == 1
+    assert load_settings().ai_jobs_rate == (20, 3600)

@@ -70,8 +70,8 @@ export function errorText(err) {
   if (!(err instanceof ApiError)) return 'Something went wrong. Please try again.';
   const d = err.details;
   switch (err.code) {
-    case 'NETWORK': return 'Could not reach the server. Check that it is running and try again.';
-    case 'UPSTREAM': return 'The server is not responding right now. Please try again shortly.';
+    case 'NETWORK':
+    case 'UPSTREAM': return 'Refreshing…'; // the server is restarting or briefly away; live views retry on their own
     case 'HTTP': return 'Something went wrong talking to the server. Please try again.';
     case 'FILE_REJECTED': return FILE_REASONS[d.reason] || 'That file was rejected.';
     case 'BAD_REQUEST': return 'The request could not be read. Please try again.';
