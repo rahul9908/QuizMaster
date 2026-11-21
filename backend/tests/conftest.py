@@ -201,7 +201,9 @@ def upload_txt(c, name="notes.txt", data=None, ip=None):
     # Each default upload is a different document; an identical file is refused as a duplicate.
     data = data if data is not None else f"Some plain text.\nMore text.\n{next(_uploads)}\n".encode()
     headers = {"X-Forwarded-For": ip} if ip else {}
-    return c.post("/api/quizzes", files={"file": (name, data, "text/plain")}, headers=headers)
+    c.post("/api/players", json={"username": "uploader"}, headers=headers)  # uploads need a signed-in name
+    headers = {**headers, "X-Player-Key": c.player_keys.get("uploader", "")}
+    return c.post("/api/quizzes", data={"username": "uploader"}, files={"file": (name, data, "text/plain")}, headers=headers)
 
 
 def wait_quiz(c, quiz_id, timeout=5.0):

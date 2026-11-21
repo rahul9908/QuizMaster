@@ -806,9 +806,10 @@ async def _receive_upload(request: Request, s: Settings):
     if not isinstance(upload, UploadFile) or not upload.filename:
         raise ApiError(422, "VALIDATION_ERROR", "Send one file in the 'file' field.",
                        {"fields": [{"field": "file", "issue": "required"}]})
-    owner = None
     raw_owner = form.get("username")
-    if isinstance(raw_owner, str):  # optional; must be this browser's own player
+    if not isinstance(raw_owner, str) or not raw_owner.strip():  # quizzes are made from a signed-in name
+        raise ApiError(401, "SIGN_IN_REQUIRED", "Sign in with a username to upload a quiz.")
+    if True:  # must be this browser's own player
         owner = normalize_username(raw_owner)
         conn = db.connect(s.db_path)
         try:

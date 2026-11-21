@@ -85,7 +85,8 @@ def test_upload_rejections(make_client):
     c = make_client(UPLOAD_MAX_MB="0.01", UPLOAD_RATE_LIMIT="100/hour")
     r = upload_txt(c, name="x.exe")
     assert r.status_code == 415 and r.json()["error"]["details"]["reason"] == "bad_extension"
-    r = c.post("/api/quizzes", files={"file": ("x.pdf", b"not a pdf", "application/pdf")})
+    c.post("/api/players", json={"username": "uploader"})
+    r = c.post("/api/quizzes", data={"username": "uploader"}, headers={"X-Player-Key": c.player_keys["uploader"]}, files={"file": ("x.pdf", b"not a pdf", "application/pdf")})
     assert r.status_code == 400 and r.json()["error"]["details"]["reason"] == "bad_content"
     r = upload_txt(c, data=b"")
     assert r.status_code == 400 and r.json()["error"]["details"]["reason"] == "empty"

@@ -124,6 +124,7 @@ def test_old_quizzes_get_a_file_fingerprint_on_startup(make_client, fake_ai, tmp
     db.commit()
     db.close()
     c2 = make_client()  # restart on the same database
+    c2.player_keys.update(c.player_keys)  # same browser
     r = upload_txt(c2, data=DOC_A)
     assert r.status_code == 409 and r.json()["error"]["details"]["quiz_id"] == qid
 
@@ -142,7 +143,8 @@ def test_refused_uploads_do_not_use_upload_quota(make_client, fake_ai):
     c = make_client(UPLOAD_RATE_LIMIT="2/hour")
     assert upload_txt(c, data=DOC_A).status_code == 202
     assert upload_txt(c, data=DOC_A).status_code == 409  # duplicate: free
-    bad = c.post("/api/quizzes", files={"file": ("x.exe", b"MZ\x00\x00", "application/octet-stream")})
+    c.post("/api/players", json={"username": "uploader"})
+    bad = c.post("/api/quizzes", data={"username": "uploader"}, headers={"X-Player-Key": c.player_keys["uploader"]}, files={"file": ("x.exe", b"MZ\x00\x00", "application/octet-stream")})
     assert bad.status_code == 415  # wrong type: free
     assert upload_txt(c).status_code == 202  # the second of two
     assert upload_txt(c).status_code == 429

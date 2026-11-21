@@ -426,3 +426,6 @@ Milestones for setup, decisions, and submission. Times in UTC.
 - Cost page simplified on request: three cards (total, OpenRouter, xAI) and one cost column; make/edit/play and voice characters dropped. Fits one screen at full width.
 - Upload limits raised to 1500 PDF pages and 50 MB (nginx 51m). The UI says "up to 300 pages" as the user asked. "How it works" reworded.
 - Verified: 263 tests; full-width screenshot of the Cost page.
+
+## 2026-11-21T04:10Z - main session: quizzes need a signed-in name
+- Upload without a username now gets 401 SIGN_IN_REQUIRED (and the name's player key is still required), so every quiz has an owner shown in the library and the Cost page. Tests updated to upload as a signed-in "uploader". 264 tests pass.

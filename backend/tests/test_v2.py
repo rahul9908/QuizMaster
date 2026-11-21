@@ -660,8 +660,6 @@ def test_upload_owner_username(client):
     qid = r.json()["id"]
     assert client.get(f"/api/quizzes/{qid}").json()["owner_username"] == "rahul"
     assert [q["owner_username"] for q in client.get("/api/quizzes").json()["quizzes"]] == ["rahul"]
-    anon = upload_txt(client).json()["id"]
-    assert client.get(f"/api/quizzes/{anon}").json()["owner_username"] is None
 
 
 def test_upload_owner_username_rejected(client):
@@ -784,3 +782,9 @@ def test_owner_deletes_quiz_with_its_scores(client):
     assert qid not in [x["id"] for x in client.get("/api/quizzes").json()["quizzes"]]
     assert "deleter_p" not in [e["username"] for e in client.get("/api/leaderboard").json()["entries"]]
     assert client.delete(f"/api/quizzes/{qid}", headers=key).status_code == 404                     # already gone
+
+
+
+def test_upload_needs_a_signed_in_name(client):
+    r = client.post("/api/quizzes", files={"file": ("n.txt", b"Some text. " * 40, "text/plain")})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "SIGN_IN_REQUIRED"
