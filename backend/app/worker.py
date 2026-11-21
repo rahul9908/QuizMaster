@@ -48,7 +48,7 @@ def text_fingerprint(text: str) -> str:
 class Generator:
     def __init__(self, db_path: str, max_concurrent: int, queue_max: int, per_ip: int = 2, on_free_failure=None):
         self.db_path = db_path
-        self.on_free_failure = on_free_failure  # called when a job failed before any AI call
+        self.on_free_failure = on_free_failure  # on_free_failure(ip, free): a job failed; free = before any AI call
         self.capacity = max_concurrent + queue_max
         self.per_ip = per_ip
         self.pool = ThreadPoolExecutor(max_workers=max_concurrent, thread_name_prefix="gen")
@@ -89,11 +89,11 @@ class Generator:
 
     def _run(self, quiz_id: str, path: str, source_type: str, regen: bool, ip: str | None = None) -> None:
         try:
-            self._generate(quiz_id, path, source_type, regen)
+            self._generate(quiz_id, path, source_type, regen, ip)
         finally:
             self.release(ip)
 
-    def _generate(self, quiz_id: str, path: str, source_type: str, regen: bool = False) -> None:
+    def _generate(self, quiz_id: str, path: str, source_type: str, regen: bool = False, ip: str | None = None) -> None:
         conn = db.connect(self.db_path)
         original = None
         try:
@@ -121,8 +121,8 @@ class Generator:
             except Exception as e:
                 code, reason = _failure(e)
                 original = getattr(e, "original_id", None)
-                if code in FREE_FAILURES and self.on_free_failure:  # cost $0: give the global job token back
-                    self.on_free_failure()
+                if self.on_free_failure:  # a failed quiz does not use the player's quota
+                    self.on_free_failure(ip, code in FREE_FAILURES)
                 log.warning("quiz %s %s failed: %s (%s)", quiz_id, "regeneration" if regen else "generation",
                             code, type(e).__name__)
             with db.tx(conn):

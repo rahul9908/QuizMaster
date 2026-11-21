@@ -164,6 +164,17 @@ def upload_limits(s: Settings, ip: str) -> list:
     return [(f"upload:{ip}", *s.upload_rate, "uploads"), (f"upload_day:{ip}", *s.upload_daily_rate, "uploads_daily")]
 
 
+def _refund_failed(st, ip: Optional[str], free: bool) -> None:
+    """A quiz that failed does not use the player's upload quota. The app-wide AI job token is given back only
+    when nothing was spent; a paid failure still counts there, so a document built to fail can't loop for free.
+    ponytail: refunds the newest token of each key, not this job's exact one; same count either way."""
+    if ip:
+        for key, *_ in upload_limits(st.settings, ip):
+            st.limiter.refund(key)
+    if free:
+        st.limiter.refund("ai_jobs")
+
+
 def regen_limits(s: Settings, quiz_id: str, ip: str) -> list:
     return [(f"regen:{quiz_id}", *s.regen_rate, "regenerations"), (f"regen_ip:{ip}", *s.regen_ip_rate, "regenerations_ip"),
             (f"regen_day:{ip}", *s.regen_ip_daily_rate, "regenerations_daily")]
@@ -1601,7 +1612,7 @@ async def lifespan(app: FastAPI):
             log.exception("app.ai init failed; generation disabled")
             worker.ai = None
     app.state.gen = worker.Generator(s.db_path, s.max_concurrent_generations, s.generation_queue_max,
-                                     s.generations_per_ip, lambda: app.state.limiter.refund("ai_jobs"))
+                                     s.generations_per_ip, lambda ip, free: _refund_failed(app.state, ip, free))
     yield
     app.state.gen.shutdown()
 

@@ -129,8 +129,18 @@ def test_retry_budget_exhausted(client, fake_ai):
 
 def test_retry_counts_against_upload_rate(make_client, fake_ai):
     c = make_client(UPLOAD_RATE_LIMIT="2/hour")
-    qid, h = failed_quiz(c, fake_ai)  # upload 1 of 2
-    assert c.post(f"/api/quizzes/{qid}/retry", headers=h).status_code == 202  # 2 of 2
+    qid, h = failed_quiz(c, fake_ai)  # failed: does not count
+    assert c.post(f"/api/quizzes/{qid}/retry", headers=h).status_code == 202  # 1 of 2 (succeeds)
     wait_quiz(c, qid)
+    assert upload_txt(c).status_code == 202  # 2 of 2
     r = upload_txt(c)
     assert r.status_code == 429 and err(r)["details"]["limit"] == "uploads"
+
+
+def test_failed_quiz_does_not_use_the_upload_quota(make_client, fake_ai):
+    import time
+    c = make_client(UPLOAD_RATE_LIMIT="1/hour")
+    failed_quiz(c, fake_ai)                                   # used the only upload, then failed
+    time.sleep(0.1)                                           # the refund runs as the job finishes
+    assert upload_txt(c).status_code == 202                   # so the quota is still free
+    assert upload_txt(c).status_code == 429                   # a quiz that is made does count
